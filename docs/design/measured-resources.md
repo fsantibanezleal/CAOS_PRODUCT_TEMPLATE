@@ -11,7 +11,7 @@ blocks, which is what `du -sk` reports and is larger).
 
 ```
 $ find data/derived -type f | xargs du -cb | tail -1
-35145	total
+35145 total
 $ find data/derived -type f | wc -l
 14
 $ du -sk data/derived | cut -f1
@@ -117,15 +117,15 @@ built in 4.72 s).
 
 ```
 $ find dist -type f | xargs du -cb | tail -1
-1917973	total
+1917973 total
 $ find dist -type f | wc -l
 83
 $ find dist -path '*data*' -type f | xargs du -cb | tail -1      (the artifacts the site serves)
-35145	total
+35145 total
 $ find dist -type f -not -path '*data*' | xargs du -cb | tail -1  (the site itself)
-1882828	total
+1882828 total
 $ find dist -name '*.woff*' -o -name '*.ttf' | xargs du -cb | tail -1   (the KaTeX fonts)
-1072948	total
+1072948 total
 $ du -sk dist | cut -f1                                           (allocated on disk)
 2274
 ```
