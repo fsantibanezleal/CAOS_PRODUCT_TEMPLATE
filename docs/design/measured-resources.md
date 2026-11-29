@@ -11,7 +11,7 @@ blocks, which is what `du -sk` reports and is larger).
 
 ```
 $ find data/derived -type f | xargs du -cb | tail -1
-35145	total
+35145 total
 $ find data/derived -type f | wc -l
 14
 $ du -sk data/derived | cut -f1
@@ -117,15 +117,15 @@ built in 4.72 s).
 
 ```
 $ find dist -type f | xargs du -cb | tail -1
-1917973	total
+1917973 total
 $ find dist -type f | wc -l
 83
 $ find dist -path '*data*' -type f | xargs du -cb | tail -1      (the artifacts the site serves)
-35145	total
+35145 total
 $ find dist -type f -not -path '*data*' | xargs du -cb | tail -1  (the site itself)
-1882828	total
+1882828 total
 $ find dist -name '*.woff*' -o -name '*.ttf' | xargs du -cb | tail -1   (the KaTeX fonts)
-1072948	total
+1072948 total
 $ du -sk dist | cut -f1                                           (allocated on disk)
 2274
 ```
@@ -133,6 +133,21 @@ $ du -sk dist | cut -f1                                           (allocated on 
 The deploy payload is the whole of `frontend/dist`: 1,917,973 bytes (1.9 MB) in 83 files, made of 1,882,828 bytes of
 site files (1.88 MB, 1.07 MB of them KaTeX fonts) and 35,145 bytes of artifacts (35 KB, the same bytes as
 `data/derived`). The 2.2 MB the SDD used to state is the allocation on disk (2274 KB), not the payload that is uploaded.
+
+## The content-standards guard: run time
+
+`python scripts/check_content_standards.py` runs in CI's guards job of every product and reads every tracked file that decodes as
+UTF-8 and has no binary suffix. Measured on 2026-11-29 (Windows, Python 3.13, warm file cache, wall clock of three consecutive runs
+each). The per-character version is the first form of the control-character rule (one Python loop iteration per character); the
+one-pass version finds the candidate characters with one compiled regular expression and visits only those (RP-033).
+
+| tree | per-character scan | one-pass scan |
+|---|---|---|
+| this template (557 tracked files) | 1.08, 1.16, 1.18 s | 0.17, 0.18, 0.19 s |
+| a synthetic repository of 4000 tracked text files of about 6 KB with accented prose | 3.86, 3.96, 6.54 s | 0.68, 0.69, 0.69 s |
+
+A read-only probe of the per-character version on a product of 3,900 tracked files took 31.9 s. The equivalence of the two scans is
+a test (`tests/adversarial/test_content_control_characters.py::test_the_one_pass_scan_equals_the_per_character_reference_on_every_rule`).
 
 ## The numbers of the example's technical view that come from committed files
 
