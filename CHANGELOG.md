@@ -2,6 +2,31 @@
 
 All notable changes to this template. Versions are X.XX.XXX; VERSION is the single source; every release is tagged.
 
+## [0.15.016], 2026-11-29
+
+The content-standards guard fails on a control character in tracked text.
+
+### Fixed
+
+- **A control character in tracked text fails the build** (issue 164, found by CAOS_Contraste): on 2026-10-22 a string written through a
+  shell turned the backslash sequences of `varphi`, `frac`, `top`, `beta` and of a word starting with `a` into a vertical tab, a form
+  feed, a tab, a backspace and a bell in a product's CHANGELOG and in an engine's documentation; the files stayed valid UTF-8 and no
+  guard saw them. `scripts/check_content_standards.py` now flags every C0 control (U+0000 to U+001F), DEL and every C1 control
+  (U+0080 to U+009F) in every tracked file that decodes as UTF-8 and has no binary suffix (so `.tex`, `.bib`, `.sh`, `.ps1` and `.csv`
+  are read too), printing each hit as `file:line:col` with its code point. The line feed, the carriage return (a CRLF file passes) and
+  a byte order mark are not flagged. A horizontal tab is allowed as leading indentation in any file, and anywhere in a `Makefile`,
+  `*.mk`, `*.tsv`, `*.tab`, `*.diff` and `*.patch`; a tab after the first non-blank character of a line is flagged everywhere else.
+  Lines are split on the line feed only, so a vertical tab or a form feed no longer shifts the line numbers. The template's own
+  `docs/design/measured-resources.md` held five pasted `du` lines with a tab after the byte count; they now use one space (RP-033).
+
+### Adoption
+
+- Products take `scripts/check_content_standards.py` verbatim (and `tests/adversarial/test_content_control_characters.py` with the
+  RP-033 rows of the repository feature). Run it once: it lists every control character with file, line, column and code point. Fix each
+  by writing the intended text with an editor tool, never through a shell string (a LaTeX command inside a double-quoted shell or
+  heredoc string loses its backslash sequences). Third-party text kept verbatim is listed in `scripts/.content_standards_allow` with its
+  digest, as for the em-dash rule.
+
 ## [0.15.015], 2026-11-22
 
 The template carries Shell 0.26.3, including the product-controlled scientific Focus stage, URL-restored navigation, and stable filling-chart geometry during zoom and readout reflow.
