@@ -50,6 +50,7 @@ not exist, a malformed entry, or a path outside the repository. An absent allow 
 """
 from __future__ import annotations
 
+import bisect
 import hashlib
 import re
 import subprocess
@@ -134,6 +135,49 @@ def read_allow() -> tuple[dict[str, str], list[str]]:
     return allowed, problems
 
 
+# One pass finds every candidate character; the per-file cost follows the candidates, not the characters. A candidate is a C0 control
+# except LF and CR (the tab included), U+007F..U+009F, and every code point from U+2000 up (the dashes, the emoji and the symbol
+# ranges). Latin letters with accents are below U+2000 and are never candidates, so a file with no candidate is done after one search.
+CANDIDATE = re.compile("[\\x00-\\x09\\x0b\\x0c\\x0e-\\x1f\\x7f-\\x9f\\u2000-\\U0010ffff]")
+
+
+def line_starts(text: str) -> list[int]:
+    """Offsets of the first character of every line (lines end at LF only)."""
+    starts = [0]
+    pos = text.find("\n")
+    while pos != -1:
+        starts.append(pos + 1)
+        pos = text.find("\n", pos + 1)
+    return starts
+
+
+def scan_text(rel: str, text: str, standards: bool, controls: bool, tab_ok: bool) -> list[str]:
+    """The hits of one file's decoded text, in line then column order. ``standards`` turns the em-dash and emoji rule on,
+    ``controls`` the control-character rule, ``tab_ok`` allows a tab anywhere in the file (a tab-syntax file)."""
+    hits: list[str] = []
+    starts: list[int] | None = None  # built only when the file has a hit
+    for m in CANDIDATE.finditer(text):
+        off = m.start()
+        ch = m.group()
+        cp = ord(ch)
+        if standards and cp in BANNED_DASHES:
+            what = f"em-dash (U+{cp:04X})"
+        elif standards and is_emoji(cp):
+            what = f"emoji (U+{cp:04X} {ch!r})"
+        elif controls and is_control(cp):
+            what = f"control character (U+{cp:04X} {control_name(cp)})"
+        else:
+            continue
+        if starts is None:
+            starts = line_starts(text)
+        idx = bisect.bisect_right(starts, off) - 1
+        line_start = starts[idx]
+        if cp == 0x09 and what.startswith("control") and (tab_ok or not text[line_start:off].strip(" \t")):
+            continue  # a tab is leading indentation, or the file's syntax uses tabs
+        hits.append(f"  {rel}:{idx + 1}:{off - line_start + 1}  {what}")
+    return hits
+
+
 def main() -> int:
     hits: list[str] = []
     allowed, allow_problems = read_allow()
@@ -159,16 +203,7 @@ def main() -> int:
         except (OSError, UnicodeDecodeError):
             continue
         tab_ok = suffix in TAB_SUFFIXES or name in TAB_NAMES
-        for lineno, line in enumerate(text.split("\n"), 1):
-            lead = len(line) - len(line.lstrip(" \t"))
-            for col, ch in enumerate(line, 1):
-                cp = ord(ch)
-                if standards and rel != SELF and cp in BANNED_DASHES:
-                    hits.append(f"  {rel}:{lineno}:{col}  em-dash (U+{cp:04X})")
-                elif standards and rel != SELF and is_emoji(cp):
-                    hits.append(f"  {rel}:{lineno}:{col}  emoji (U+{cp:04X} {ch!r})")
-                elif controls and is_control(cp) and not (cp == 0x09 and (tab_ok or col <= lead)):
-                    hits.append(f"  {rel}:{lineno}:{col}  control character (U+{cp:04X} {control_name(cp)})")
+        hits.extend(scan_text(rel, text, standards and rel != SELF, controls, tab_ok))
 
     if allow_problems:
         print(f"::error::the content-standards allow file ({ALLOW_REL}) is not sound:")

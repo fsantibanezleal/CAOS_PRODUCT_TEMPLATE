@@ -201,3 +201,83 @@ def test_the_template_itself_has_no_control_character() -> None:
     r = subprocess.run([sys.executable, str(ROOT / "scripts" / "check_content_standards.py")], capture_output=True, encoding="utf-8",
                        errors="replace", cwd=ROOT, timeout=120)
     assert r.returncode == 0 and OK in r.stdout, r.stdout
+
+
+# ---- the one-pass scan finds exactly what a per-character scan finds
+
+def _load_guard():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("check_content_standards_under_test", ROOT / "scripts" / "check_content_standards.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _reference(g, rel: str, text: str, standards: bool, controls: bool, tab_ok: bool) -> list[str]:
+    """The straightforward rule, one character at a time (what the guard did before the one-pass scan)."""
+    hits: list[str] = []
+    for lineno, line in enumerate(text.split("\n"), 1):
+        lead = len(line) - len(line.lstrip(" \t"))
+        for col, ch in enumerate(line, 1):
+            cp = ord(ch)
+            if standards and cp in g.BANNED_DASHES:
+                hits.append(f"  {rel}:{lineno}:{col}  em-dash (U+{cp:04X})")
+            elif standards and g.is_emoji(cp):
+                hits.append(f"  {rel}:{lineno}:{col}  emoji (U+{cp:04X} {ch!r})")
+            elif controls and g.is_control(cp) and not (cp == 0x09 and (tab_ok or col <= lead)):
+                hits.append(f"  {rel}:{lineno}:{col}  control character (U+{cp:04X} {g.control_name(cp)})")
+    return hits
+
+
+def _planted_texts() -> dict[str, str]:
+    em, bar, fire, sel = chr(0x2014), chr(0x2015), chr(0x1F525), chr(0xFE0F)
+    texts = {f"ctl{cp:02X}": f"a{chr(cp)}b\nline {chr(cp)}\n" for cp in range(0x20) if cp not in (0x0A, 0x0D)}
+    texts.update({f"c1_{cp:02X}": f"x{chr(cp)}\n" for cp in range(0x7F, 0xA0)})
+    texts.update({
+        "tabs": f"{TAB}lead\n \t mixed\n{TAB}\nmid{TAB}dle\ntrail{TAB}\n\n{TAB}{TAB}x{TAB}y\n",
+        "dash": f"a {em} b\n{bar}\nclean\n",
+        "emoji": f"fire {fire}\nsel x{sel}\n",
+        "crlf": "one\r\ntwo\r\n\tthree\r\n",
+        "vt_no_shift": f"first{VT}second\nthird{FF}\nfourth {em}\n",
+        "bom": "\ufeffbody\n",
+        "accents": "caf\u00e9 \u00f1 \u00fc \u00b7 \u2013 \u2197 \u24d8\n",
+        "mixed": f"{em}{VT}{TAB}{fire}{BEL}\n{TAB}{em}\n",
+        "empty": "",
+        "no_final_newline": f"x{BS}",
+    })
+    return texts
+
+
+@pytest.mark.parametrize("flags", [(True, True, False), (True, True, True), (False, True, False), (True, False, False), (False, False, False)])
+def test_the_one_pass_scan_equals_the_per_character_reference_on_every_rule(flags: tuple[bool, bool, bool]) -> None:
+    g = _load_guard()
+    for name, text in _planted_texts().items():
+        assert g.scan_text(name, text, *flags) == _reference(g, name, text, *flags), (name, flags)
+
+
+def test_the_one_pass_scan_equals_the_reference_on_random_text() -> None:
+    import random
+    g = _load_guard()
+    rng = random.Random(164)
+    alphabet = ["a", "b", " ", "\n", "\n", TAB, VT, FF, BS, BEL, DEL, C1, chr(0), chr(0x0D), chr(0x2014), chr(0x2015), chr(0x1F600), chr(0xFE0F),
+                chr(0xE9), chr(0xFEFF), chr(0x2013), chr(0x1F000), chr(0x1FAFF), chr(0x1FB00)]
+    for _ in range(300):
+        text = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 60)))
+        for flags in ((True, True, False), (True, True, True), (False, True, False)):
+            assert g.scan_text("r.md", text, *flags) == _reference(g, "r.md", text, *flags), (text, flags)
+
+
+def test_the_planted_files_through_the_guard_equal_the_reference(repo: Path) -> None:
+    """The same planted texts, written to a tracked tree and judged by the guard as a process: the printed hits are the reference's."""
+    g = _load_guard()
+    expected: list[str] = []
+    for name, text in sorted(_planted_texts().items()):
+        if name == "empty":
+            continue
+        put(repo, f"p/{name}.md", text)
+    r = run(repo)
+    printed = [ln for ln in r.stdout.splitlines() if ln.startswith("  p/")]
+    for rel in sorted(p.relative_to(repo).as_posix() for p in (repo / "p").glob("*.md")):
+        expected += _reference(g, rel, (repo / rel).read_bytes().decode("utf-8"), True, True, False)
+    assert printed == expected, r.stdout
+    assert r.returncode == 1

@@ -18,6 +18,11 @@ The content-standards guard fails on a control character in tracked text.
   `*.mk`, `*.tsv`, `*.tab`, `*.diff` and `*.patch`; a tab after the first non-blank character of a line is flagged everywhere else.
   Lines are split on the line feed only, so a vertical tab or a form feed no longer shifts the line numbers. The template's own
   `docs/design/measured-resources.md` held five pasted `du` lines with a tab after the byte count; they now use one space (RP-033).
+- **The guard's cost follows the candidates, not the characters** (RP-033): one compiled regular expression finds the characters that
+  can be a hit (the C0 controls, U+007F to U+009F, and every code point from U+2000 up) and only those are judged, so a file with none
+  is done after one search; the printed hits, their order and the exit code are those of the per-character scan, which a test keeps as
+  its reference. The template's run time fell from about 1.1 s to 0.18 s, a 4000-file repository's from about 4 s to 0.7 s
+  (`docs/design/measured-resources.md`).
 
 ### Adoption
 
