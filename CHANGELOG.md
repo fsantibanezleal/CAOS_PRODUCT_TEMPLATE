@@ -2,6 +2,17 @@
 
 All notable changes to this template. Versions are X.XX.XXX; VERSION is the single source; every release is tagged.
 
+## [0.15.017] - 2026-11-30
+
+### Changed
+
+- Judge artifact mutations relative to test-session start (issue175). Unchanged preexisting deletions no longer fail; actual deletion, restoration, creation and dirty-byte mutation still fail under direct owning snapshot controls.
+
+- Adopt shared shell0.26.4 exactly. Executive schema2.1 can state unquantified causal contributions with bilingual evidence notes, without inventing percentages or changing existing numeric documents. Found during the mining learning book's source-led framing (shell issue241, template issue170).
+- Correct level3 notebook metadata to admit known established published methods as well as current methods (issue171). Unknown/proposed IDs remain refused; established-only comparisons do not discharge missing current-method coverage. Actual comparison calls, figures, sources, bilingual mirroring and depth remain required.
+- Align the protected SDD guard with the installed executive schema2.1 (issue172). Null cause weights require an explanatory note of at least eight words in each language; measured shares still sum to at most100. Old installed schemas remain refused.
+- Retain all base guards and the standard executive renderer. Products supply null weights only with substantive evidence notes and pass the full installed-package gate on adoption.
+
 ## [0.15.016], 2026-11-29
 
 The content-standards guard fails on a control character in tracked text.
