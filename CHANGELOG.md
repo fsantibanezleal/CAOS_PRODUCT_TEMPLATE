@@ -6,6 +6,8 @@ All notable changes to this template. Versions are X.XX.XXX; VERSION is the sing
 
 ### Changed
 
+- Reject decoded notebook source control characters hidden by JSON escaping (issue178), preserving literal LaTeX, native UTF-8 and ordinary source whitespace. Independent semantic formula review remains required.
+
 - Judge artifact mutations relative to test-session start (issue175). Unchanged preexisting deletions no longer fail; actual deletion, restoration, creation and dirty-byte mutation still fail under direct owning snapshot controls.
 
 - Adopt shared shell0.26.4 exactly. Executive schema2.1 can state unquantified causal contributions with bilingual evidence notes, without inventing percentages or changing existing numeric documents. Found during the mining learning book's source-led framing (shell issue241, template issue170).
