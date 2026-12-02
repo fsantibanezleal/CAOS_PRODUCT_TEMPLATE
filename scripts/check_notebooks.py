@@ -555,6 +555,12 @@ def check_notebook(root: Path, lang: str, topic: str, name: str, nb: dict, pins:
         findings.append(f"{rel}: size: {size} bytes is above the {MAX_NOTEBOOK_BYTES} byte limit of a notebook")
     meta = nb["metadata"]
     cells = nb["cells"]
+    # Inspect decoded cell sources: JSON escapes can hide LaTeX-corrupting C0 bytes.
+    for index, cell in enumerate(cells, 1):
+        controls = sorted({ord(char) for char in text_of(cell["source"])
+                           if (ord(char) < 32 and char not in "\t\n\r") or ord(char) == 127})
+        for codepoint in controls:
+            findings.append(f"{rel}: source: cell {index} contains disallowed decoded control U+{codepoint:04X}")
     # ---- metadata
     extra = sorted(set(meta) - NOTEBOOK_KEYS)
     if extra:
