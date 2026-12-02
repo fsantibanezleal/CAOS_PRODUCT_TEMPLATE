@@ -1673,7 +1673,7 @@ def test_m33_a_method_of_an_attribute_of_the_object_is_not_a_method_of_the_objec
 @pytest.mark.parametrize("codepoint", [p for p in range(32) if p not in {9, 10, 13}] + [127])
 @pytest.mark.parametrize("cell_type", ["markdown", "code"])
 @pytest.mark.parametrize("line_array", [False, True])
-def test_decoded_source_controls_are_refused(repo: Path, codepoint: int, cell_type: str, line_array: bool) -> None:
+def test_adversarial_decoded_source_controls_are_refused(repo: Path, codepoint: int, cell_type: str, line_array: bool) -> None:
     rel = "01-basics/01-note.ipynb"
     target = repo / "notebooks/en" / rel
     doc = json.loads(target.read_text(encoding="utf-8"))
