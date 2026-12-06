@@ -341,7 +341,7 @@ def test_adversarial_an_instantiate_that_drops_the_areas_writes_a_failing_readme
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     import argparse
-    args = argparse.Namespace(slug="demo", name="Demo", repo="CAOS_Demo", deploy="pages", domain="", visibility="public",
+    args = argparse.Namespace(slug="demo", name="Demo", repo="CAOS_Demo", deploy="pages", domain="demo.example.org", visibility="public",
                               tagline_en="One.", tagline_es="Una.", holder="H", year=2026, no_run=True)
     (repo / "README.md").write_text(module.readme(args), encoding="utf-8")
     fails(with_dirs(repo), "no section '## Areas'", script="check_readme_areas.py")
