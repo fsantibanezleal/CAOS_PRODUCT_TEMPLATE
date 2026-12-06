@@ -4,7 +4,7 @@
 Mirrored from CAOS_OreFlow's scripts/check_sdd.py (the validated reference, 2026-09-28), with two additions: the
 ADR-fit section ADR-0078 requires in every SDD, and named TypeScript test cases (``file.test.ts::name``) checked the
 way pytest cases are. Hardened after the adversarial reviews of the shell's port (PR #100) and of release 0.05.000
-(CAOS_MANAGE ``wip/product-template/review-0-05-000-guards-2026-10-11.md``): a gate is a live test, never a name that
+(including its adversarial guard review): a gate is a live test, never a name that
 only appears in a string, a comment, another test's body or a skipped test.
 
 Checks, in increasing strength:
