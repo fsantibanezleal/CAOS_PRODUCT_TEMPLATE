@@ -11,7 +11,8 @@
 }
 .template-flow-edge { flex: 0 0 32px; display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--color-fg-subtle); font-size: 14px; line-height: 1.5; }
 .template-flow-edge svg { flex-shrink: 0; }
-@container (max-width: 680px) {
+/* Five readable nodes, each with its own padding, plus four directed gaps. */
+@container (max-width: 1050px) {
   .template-flow-sequence { flex-direction: column; align-items: stretch; }
   .template-flow-node { flex-basis: auto; }
   .template-flow-edge { flex-basis: auto; min-height: 32px; flex-direction: row; gap: 8px; }

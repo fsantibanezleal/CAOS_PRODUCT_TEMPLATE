@@ -268,7 +268,7 @@ fonts, and 35 KB of artifacts, 1.9 MB in all, measured on the 2026-10-12 build, 
 
 The ordered pipeline/compartment figures use native browser text layout rather than scaling a fixed SVG
 viewBox. Their labels and edge annotations remain at least 13 CSS pixels at 100% zoom, wrap inside their own
-nodes, and preserve every stage in source order. A container narrower than 680px stacks the same sequence;
+nodes without breaking ordinary words, and preserve every stage in source order. A container at most 1050px wide stacks the same sequence;
 wider containers use equal flexible nodes. Native wrapping handles actual font metrics, including the
 official wider-font profile, without a canvas measurement dependency or a two-line character heuristic.
 No label is truncated, hidden or shrunk to obtain a passing fit. The browser check measures actual text

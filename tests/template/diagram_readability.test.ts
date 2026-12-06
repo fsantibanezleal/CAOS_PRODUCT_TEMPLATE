@@ -41,7 +41,15 @@ try {
               const rects = [...range.getClientRects()];
               const font = Number.parseFloat(getComputedStyle(label).fontSize);
               const scale = label instanceof SVGGraphicsElement ? Math.hypot(label.getScreenCTM().a, label.getScreenCTM().b) : 1;
-              return { text: label.textContent, font: getComputedStyle(label).fontFamily, px: font * scale, inside: rects.every(r => r.left >= box.left - 1 && r.right <= box.right + 1 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1) };
+              const splitWords = [];
+              if (!(label instanceof SVGGraphicsElement) && label.firstChild?.nodeType === Node.TEXT_NODE) {
+                for (const word of label.textContent.matchAll(/\S+/g)) {
+                  const token = document.createRange();
+                  token.setStart(label.firstChild, word.index); token.setEnd(label.firstChild, word.index + word[0].length);
+                  if (token.getClientRects().length > 1) splitWords.push(word[0]);
+                }
+              }
+              return { text: label.textContent, font: getComputedStyle(label).fontFamily, px: font * scale, splitWords, inside: rects.every(r => r.left >= box.left - 1 && r.right <= box.right + 1 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1) };
             });
             return { labels };
           }) }));
@@ -55,6 +63,7 @@ try {
         for (const label of node.labels) {
           assert.ok(label.px >= 13 - .01, `readable effective CSS text: ${JSON.stringify({ width, lang, theme, wide, label })}`);
           assert.ok(label.inside, `label fits its own node: ${JSON.stringify({ width, lang, theme, wide, label })}`);
+          assert.deepEqual(label.splitWords, [], `ordinary words remain intact: ${JSON.stringify({width,lang,theme,wide,label})}`);
           if (wide) assert.match(label.font, /Verdana/, 'official wider-font profile reaches the actual label');
         }
       }
