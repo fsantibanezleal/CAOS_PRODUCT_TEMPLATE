@@ -1,3 +1,4 @@
+import { MobileSystem, MobileEuler } from './mobile-diagrams';
 // The views of the selected case. Each is a PlotCard with its lane and provenance, keyed by the selection it shows;
 // a view whose data is not there yet declares data-state="loading" (the gate waits for it, a reader sees why).
 import {
@@ -133,55 +134,39 @@ export function SystemDiagramView({ sel }: { sel: Selection | null }) {
   const recoveries = sel.gamma * I;
   const maxFlow = Math.max(infections, recoveries, 1);
   const t = (en: string, es: string) => lang === 'es' ? es : en;
-  const node = (x: number, name: string, symbol: string, value: number, detail: string, tone: string) => <g key={symbol} role="button" tabIndex={0} aria-label={`${name} ${formatNumber(value, lang, { decimals: 0 })}`} aria-pressed={(linkedSelection ?? 'I') === symbol} data-linked-id={symbol} data-linked-view="scene" data-linked-selected={(linkedSelection ?? 'I') === symbol ? 'true' : 'false'} onClick={() => select(symbol, 'scene')} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); select(symbol, 'scene'); } }} style={{ cursor: 'pointer' }}>
+  const node = (x: number, name: string, symbol: string, value: number, detail: string, tone: string, font: (base: number) => number) => <g key={symbol} role="button" tabIndex={0} aria-label={`${name} ${formatNumber(value, lang, { decimals: 0 })}`} aria-pressed={(linkedSelection ?? 'I') === symbol} data-linked-id={symbol} data-linked-view="scene" data-linked-selected={(linkedSelection ?? 'I') === symbol ? 'true' : 'false'} onClick={() => select(symbol, 'scene')} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); select(symbol, 'scene'); } }} style={{ cursor: 'pointer' }}>
     <rect x={x} y="164" width="230" height="176" rx="18" fill={(linkedSelection ?? 'I') === symbol ? 'var(--color-accent-soft)' : 'var(--color-surface)'} stroke={(linkedSelection ?? 'I') === symbol ? tone : 'var(--color-border)'} strokeWidth={(linkedSelection ?? 'I') === symbol ? 3 : 2}/>
     <rect x={x} y="164" width="7" height="176" rx="3" fill={tone}/>
-    <text x={x + 24} y="204" fill="var(--color-fg-faint)" fontSize="13" fontWeight="700" letterSpacing="1.2">{symbol}</text>
-    <text x={x + 24} y="239" fill="var(--color-fg)" fontSize="21" fontWeight="650">{name}</text>
-    <text x={x + 24} y="286" fill="var(--color-fg)" fontSize="29" fontFamily="var(--font-mono)">{formatNumber(value, lang, { decimals: 0 })}</text>
-    <text x={x + 24} y="316" fill="var(--color-fg-subtle)" fontSize="13">{detail}</text>
+    <text x={x + 24} y="204" fill="var(--color-fg-faint)" fontSize={font(13)} fontWeight="700" letterSpacing="1.2">{symbol}</text>
+    <text x={x + 24} y="239" fill="var(--color-fg)" fontSize={font(21)} fontWeight="650">{name}</text>
+    <text x={x + 24} y="286" fill="var(--color-fg)" fontSize={font(29)} fontFamily="var(--font-mono)">{formatNumber(value, lang, { decimals: 0 })}</text>
+    <text x={x + 24} y="316" fill="var(--color-fg-subtle)" fontSize={font(13)}>{detail}</text>
   </g>;
   return <PlotCard fill title={{ en: 'SIR system and directed state transitions', es: 'Sistema SIR y transiciones de estado dirigidas' }} lane="live" provenance="synthetic">
     <Stage label={{ en: 'SIR compartments, infection and recovery flows', es: 'Compartimentos SIR, flujos de contagio y recuperación' }}>
-      {({ width, height }) => width < 520 ? <svg viewBox="0 0 360 260" width={width} height={height} role="group" aria-label={t('Vertical SIR process map and live flows', 'Mapa vertical del proceso SIR y flujos en vivo')} data-system-diagram="" data-layout="mobile">
-        <defs><marker markerUnits="userSpaceOnUse" id="sir-mobile-infection-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L0,8 L8,4 z" fill="var(--color-accent)"/></marker><marker markerUnits="userSpaceOnUse" id="sir-mobile-recovery-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L0,8 L8,4 z" fill="var(--color-good)"/></marker></defs>
-        {([['S', t('Susceptible', 'Susceptibles'), S, 'var(--color-accent)'], ['I', t('Infectious', 'Contagiados'), I, 'var(--color-bad)'], ['R', t('Recovered', 'Recuperados'), R, 'var(--color-good)']] as const).map(([symbol, name, value, tone], row) => {
-          const y = 14 + row * 56;
-          const chosen = (linkedSelection ?? 'I') === symbol;
-          const fraction = value / sel.data.manifest.params.N * 100;
-          return <g key={symbol} role="button" tabIndex={0} aria-label={`${name} ${formatNumber(value, lang, { decimals: 0 })}`} aria-pressed={chosen} data-linked-id={symbol} data-linked-view="scene" data-linked-selected={chosen ? 'true' : 'false'} onClick={() => select(symbol, 'scene')} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); select(symbol, 'scene'); } }} style={{ cursor: 'pointer' }}>
-            <rect x="24" y={y} width="312" height="46" rx="10" fill={chosen ? 'var(--color-accent-soft)' : 'var(--color-surface)'} stroke={chosen ? tone : 'var(--color-border)'} strokeWidth={chosen ? 2.5 : 1.5}/><rect x="24" y={y} width="6" height="46" rx="3" fill={tone}/>
-            <text x="40" y={y + 15} fill="var(--color-fg-faint)" fontSize="10" fontWeight="700">{symbol}</text><text x="59" y={y + 16} fill="var(--color-fg)" fontSize="13" fontWeight="650">{name}</text><text x="59" y={y + 35} fill="var(--color-fg-subtle)" fontSize="9">{formatNumber(fraction, lang, { decimals: 2 })}% {t('of population', 'de población')}</text><text x="320" y={y + 29} textAnchor="end" fill="var(--color-fg)" fontSize="15" fontFamily="var(--font-mono)">{formatNumber(value, lang, { decimals: 0 })}</text>
-          </g>;
-        })}
-        <line x1="320" y1="60" x2="320" y2="70" stroke="var(--color-accent)" strokeWidth="2" markerEnd="url(#sir-mobile-infection-arrow)"/><text x="180" y="69" textAnchor="middle" fill="var(--color-fg-subtle)" fontSize="8">{t('INFECTION', 'CONTAGIO')} · βSI/N = {formatNumber(infections, lang, { decimals: 1 })}</text>
-        <line x1="320" y1="116" x2="320" y2="126" stroke="var(--color-good)" strokeWidth="2" markerEnd="url(#sir-mobile-recovery-arrow)"/><text x="180" y="125" textAnchor="middle" fill="var(--color-fg-subtle)" fontSize="8">{t('RECOVERY', 'RECUPERACIÓN')} · γI = {formatNumber(recoveries, lang, { decimals: 1 })}</text>
-        <text x="180" y="195" textAnchor="middle" fill="var(--color-fg-subtle)" fontSize="10">N = S + I + R = {formatNumber(S + I + R, lang, { decimals: 0 })}</text><text x="180" y="210" textAnchor="middle" fill="var(--color-fg-faint)" fontSize="8">βSI/N {formatNumber(infections, lang, { decimals: 1 })}/d · γI {formatNumber(recoveries, lang, { decimals: 1 })}/d</text>
-        {/* the shared day cursor on the phone too: the story's scrub moves this marker with every other linked view (G21) */}
-        <text x="24" y="228" fill="var(--color-fg-subtle)" fontSize="8">{t('TIME SLICE', 'CORTE TEMPORAL')} · {formatNumber(sel.run.t[index] ?? 0, lang, { decimals: 1 })} d</text>
-        <path d="M24 240 H336" stroke="var(--color-border)" strokeWidth="2"/>
-        <circle cx={24 + (index / Math.max(1, sel.run.t.length - 1)) * 312} cy="240" r="6" fill="var(--color-accent)" stroke="var(--color-bg)" strokeWidth="2" data-linked-cursor-marker="" data-linked-cursor-position={index}/>
-        <text x="24" y="255" fill="var(--color-fg-faint)" fontSize="8">0 d</text><text x="336" y="255" textAnchor="end" fill="var(--color-fg-faint)" fontSize="8">{formatNumber(sel.run.t.at(-1) ?? 0, lang, { decimals: 0 })} d</text>
-      </svg> : <svg viewBox="0 0 960 520" width={width} height={height} role="img" aria-label={t('SIR compartments and equation-derived flows at the selected day', 'Compartimentos SIR y flujos derivados de las ecuaciones en el día seleccionado')} data-system-diagram="" data-layout="desktop">
+      {({ width, height }) => {
+      const font = (base: number) => Math.max(base, 14 / Math.min(width / 960, height / 520));
+      return width < 720 ? <MobileSystem width={width} height={height} lang={lang} S={S} I={I} R={R} N={sel.data.manifest.params.N} beta={sel.beta} gamma={sel.gamma} infections={infections} recoveries={recoveries} index={index} lastIndex={sel.run.t.length - 1} lastDay={sel.run.t.at(-1) ?? 0} selected={linkedSelection} onSelect={(id) => select(id, 'scene')} /> : <svg viewBox="0 0 960 520" width={width} height={height} role="img" aria-label={t('SIR compartments and equation-derived flows at the selected day', 'Compartimentos SIR y flujos derivados de las ecuaciones en el día seleccionado')} data-system-diagram="" data-layout="desktop">
         <title>{t('SIR system diagram', 'Diagrama del sistema SIR')}</title>
         <defs><marker markerUnits="userSpaceOnUse" id="sir-infection-arrow" markerWidth="18" markerHeight="18" refX="16" refY="9" orient="auto"><path d="M0,0 L0,18 L18,9 z" fill="var(--color-accent)"/></marker><marker markerUnits="userSpaceOnUse" id="sir-recovery-arrow" markerWidth="18" markerHeight="18" refX="16" refY="9" orient="auto"><path d="M0,0 L0,18 L18,9 z" fill="var(--color-good)"/></marker></defs>
-        <text x="480" y="66" textAnchor="middle" fill="var(--color-fg-subtle)" fontSize="14">{t('Closed population · no births, deaths or external inflow', 'Población cerrada · sin nacimientos, muertes ni ingreso externo')}</text>
-        {node(46, t('Susceptible', 'Susceptibles'), 'S', S, `${formatNumber(S / sel.data.manifest.params.N * 100, lang, { decimals: 1 })}% ${t('of N', 'de N')}`, 'var(--color-accent)')}
-        {node(365, t('Infectious', 'Contagiados'), 'I', I, `${formatNumber(I / sel.data.manifest.params.N * 100, lang, { decimals: 2 })}% ${t('of N', 'de N')}`, 'var(--color-bad)')}
-        {node(684, t('Recovered', 'Recuperados'), 'R', R, `${formatNumber(R / sel.data.manifest.params.N * 100, lang, { decimals: 1 })}% ${t('of N', 'de N')}`, 'var(--color-good)')}
+        <text x="480" y="66" textAnchor="middle" fill="var(--color-fg-subtle)" fontSize={font(14)}>{t('Closed population · no births, deaths or external inflow', 'Población cerrada · sin nacimientos, muertes ni ingreso externo')}</text>
+        <text x="480" y="100" textAnchor="middle" fill="var(--color-fg-subtle)" fontSize={font(14)} data-story-subject="r0">R₀ = {formatNumber(sel.beta / sel.gamma, lang, { decimals: 2 })}</text>
+        {node(46, t('Susceptible', 'Susceptibles'), 'S', S, `${formatNumber(S / sel.data.manifest.params.N * 100, lang, { decimals: 1 })}% ${t('of N', 'de N')}`, 'var(--color-accent)', font)}
+        {node(365, t('Infectious', 'Contagiados'), 'I', I, `${formatNumber(I / sel.data.manifest.params.N * 100, lang, { decimals: 2 })}% ${t('of N', 'de N')}`, 'var(--color-bad)', font)}
+        {node(684, t('Recovered', 'Recuperados'), 'R', R, `${formatNumber(R / sel.data.manifest.params.N * 100, lang, { decimals: 1 })}% ${t('of N', 'de N')}`, 'var(--color-good)', font)}
         <path d="M276 205 C310 155 332 155 364 205" fill="none" stroke="var(--color-accent)" strokeWidth={Math.max(2.5, 9 * infections / maxFlow)} markerEnd="url(#sir-infection-arrow)"/>
-        <text x="320" y="136" textAnchor="middle" fill="var(--color-fg)" fontSize="13" fontWeight="650">{t('INFECTION', 'CONTAGIO')}</text>
-        <text x="320" y="156" textAnchor="middle" fill="var(--color-fg-subtle)" fontSize="12">βSI/N = {formatNumber(infections, lang, { decimals: 1 })} {t('people/day', 'personas/día')}</text>
+        <text x="320" y="136" textAnchor="middle" fill="var(--color-fg)" fontSize={font(13)} fontWeight="650">{t('INFECTION', 'CONTAGIO')}</text>
+        <text x="320" y="156" textAnchor="middle" fill="var(--color-fg-subtle)" fontSize={font(12)}>βSI/N = {formatNumber(infections, lang, { decimals: 1 })} {t('people/day', 'personas/día')}</text>
         <path d="M595 205 C628 155 650 155 683 205" fill="none" stroke="var(--color-good)" strokeWidth={Math.max(2.5, 9 * recoveries / maxFlow)} markerEnd="url(#sir-recovery-arrow)"/>
-        <text x="639" y="136" textAnchor="middle" fill="var(--color-fg)" fontSize="13" fontWeight="650">{t('RECOVERY', 'RECUPERACIÓN')}</text>
-        <text x="639" y="156" textAnchor="middle" fill="var(--color-fg-subtle)" fontSize="12">γI = {formatNumber(recoveries, lang, { decimals: 1 })} {t('people/day', 'personas/día')}</text>
-        <text x="145" y="390" fill="var(--color-fg-subtle)" fontSize="12">{t('TIME SLICE', 'CORTE TEMPORAL')}</text>
+        <text x="639" y="136" textAnchor="middle" fill="var(--color-fg)" fontSize={font(13)} fontWeight="650">{t('RECOVERY', 'RECUPERACIÓN')}</text>
+        <text x="639" y="156" textAnchor="middle" fill="var(--color-fg-subtle)" fontSize={font(12)}>γI = {formatNumber(recoveries, lang, { decimals: 1 })} {t('people/day', 'personas/día')}</text>
+        <text x="145" y="390" fill="var(--color-fg-subtle)" fontSize={font(12)}>{t('TIME SLICE', 'CORTE TEMPORAL')}</text>
         <path d="M145 408 H815" stroke="var(--color-border)" strokeWidth="2"/>
-        <circle cx={145 + (index / Math.max(1, sel.run.t.length - 1)) * 670} cy="408" r="8" fill="var(--color-accent)" stroke="var(--color-bg)" strokeWidth="3" data-linked-cursor-marker="" data-linked-cursor-position={index}/>
-        <text x="145" y="434" fill="var(--color-fg-subtle)" fontSize="12">0 d</text><text x="815" y="434" textAnchor="end" fill="var(--color-fg-subtle)" fontSize="12">{formatNumber(sel.run.t.at(-1) ?? 0, lang, { decimals: 0 })} d</text>
-        <text x="480" y="462" textAnchor="middle" fill="var(--color-fg-subtle)" fontSize="14">N = S + I + R = {formatNumber(S + I + R, lang, { decimals: 0 })} {t('people', 'personas')}</text>
-        <text x="480" y="487" textAnchor="middle" fill="var(--color-fg-faint)" fontSize="12">{t('Flows are evaluated from the live model at the selected day.', 'Los flujos se evalúan con el modelo en vivo en el día seleccionado.')}</text>
-      </svg>}
+        <circle data-story-subject="day" cx={145 + (index / Math.max(1, sel.run.t.length - 1)) * 670} cy="408" r="8" fill="var(--color-accent)" stroke="var(--color-bg)" strokeWidth="3" data-linked-cursor-marker="" data-linked-cursor-position={index}/>
+        <text x="145" y="434" fill="var(--color-fg-subtle)" fontSize={font(12)}>0 d</text><text x="815" y="434" textAnchor="end" fill="var(--color-fg-subtle)" fontSize={font(12)}>{formatNumber(sel.run.t.at(-1) ?? 0, lang, { decimals: 0 })} d</text>
+        <text data-story-subject="population" x="480" y="462" textAnchor="middle" fill="var(--color-fg-subtle)" fontSize={font(14)}>N = S + I + R = {formatNumber(S + I + R, lang, { decimals: 0 })} {t('people', 'personas')}</text>
+        <text x="480" y="487" textAnchor="middle" fill="var(--color-fg-faint)" fontSize={font(12)}>{t('Flows are evaluated from the live model at the selected day.', 'Los flujos se evalúan con el modelo en vivo en el día seleccionado.')}</text>
+      </svg>; }}
     </Stage>
     <label data-caos-plot-control="">{t('Day', 'Día')} <strong>{formatNumber(sel.run.t[index]!, lang, { decimals: 2 })}</strong><input aria-label={t('Scrub model day', 'Mover día del modelo')} type="range" min={0} max={sel.run.t.length - 1} value={index} data-linked-cursor="" onChange={(event) => scrub(Number(event.currentTarget.value))}/></label>
     <p className="template-system-selection" aria-live="polite" data-linked-selection={linkedSelection ?? 'I'}>{t('Selected state', 'Estado seleccionado')}: <strong>{linkedSelection ?? 'I'}</strong> · {linkedSelection === 'S' ? `dS/dt = −βSI/N = −${formatNumber(infections, lang, { decimals: 1 })}` : linkedSelection === 'R' ? `dR/dt = γI = ${formatNumber(recoveries, lang, { decimals: 1 })}` : `dI/dt = βSI/N − γI = ${formatNumber(infections - recoveries, lang, { decimals: 1 })}`} {t('people/day', 'personas/día')}</p>
@@ -221,22 +206,18 @@ export function EulerStepView({ sel }: { sel: Selection | null }) {
   ];
   return <PlotCard fill title={{ en: 'Forward Euler: one model step', es: 'Euler explícito: un paso del modelo' }} lane="live" provenance="synthetic">
     <Stage label={{ en: 'One quarter-day update of all three SIR compartments', es: 'Actualización de un cuarto de día de los tres compartimentos SIR' }}>
-      {({ width, height }) => width < 520 ? <svg viewBox="0 0 360 300" width={width} height={height} role="group" aria-label={t('Vertical forward-Euler update for the selected model step', 'Actualización vertical de Euler explícito para el paso seleccionado')} data-euler-step="" data-layout="mobile">
-        <text x="180" y="24" textAnchor="middle" fill="var(--color-fg)" fontSize="13" fontWeight="700">t = {formatNumber(sel.run.t[index]!, lang, { decimals: 2 })} d → {formatNumber(sel.run.t[nextIndex]!, lang, { decimals: 2 })} d · Δt = {formatNumber(dt, lang, { decimals: 2 })} d</text>
-        {compartments.map((c, row) => { const y = 28 + row * 44; return <g key={c.key}><rect x="22" y={y} width="316" height="38" rx="8" fill="var(--color-surface)" stroke={c.tone} strokeWidth="1.5"/><text x="38" y={y + 15} fill="var(--color-fg)" fontSize="11" fontWeight="700">{c.key} · {c.label}</text><text x="38" y={y + 30} fill="var(--color-fg-subtle)" fontSize="9">{formatNumber(c.value, lang, { decimals: 1 })} → {formatNumber(c.after, lang, { decimals: 1 })} {t('people', 'personas')}</text></g>; })}
-        <text x="180" y="170" textAnchor="middle" fill="var(--color-accent)" fontSize="9">S → I · βSIΔt/N = {formatNumber(infections, lang, { decimals: 1 })}</text><text x="180" y="184" textAnchor="middle" fill="var(--color-good)" fontSize="9">I → R · γIΔt = {formatNumber(recoveries, lang, { decimals: 1 })}</text>
-        <text x="180" y="210" textAnchor="middle" fill="var(--color-fg)" fontFamily="var(--font-mono)" fontSize="8">Sₖ₊₁ = Sₖ − infections</text><text x="180" y="224" textAnchor="middle" fill="var(--color-fg)" fontFamily="var(--font-mono)" fontSize="8">Iₖ₊₁ = Iₖ + infections − recoveries</text><text x="180" y="238" textAnchor="middle" fill="var(--color-fg)" fontFamily="var(--font-mono)" fontSize="8">Rₖ₊₁ = Rₖ + recoveries</text>
-        <text x="180" y="256" textAnchor="middle" fill="var(--color-fg-subtle)" fontSize="8">{t('Mass-balance residual', 'Residuo de balance de masa')}</text><text x="180" y="270" textAnchor="middle" fill="var(--color-fg-subtle)" fontSize="9">{formatNumber(residual, lang, { decimals: 6 })} {t('people', 'personas')}</text><line x1="35" x2="325" y1="286" y2="286" stroke="var(--color-border)" strokeWidth="2"/><circle cx={35 + index / Math.max(1, sel.run.t.length - 1) * 290} cy="286" r="6" fill="var(--color-accent)" data-linked-cursor-marker="" data-linked-cursor-position={index}/>
-      </svg> : <svg viewBox="0 0 980 510" width={width} height={height} role="img" aria-label={t('Forward Euler update from the selected model step', 'Actualización de Euler explícito desde el paso seleccionado')} data-euler-step="" data-layout="desktop">
-        <text x="490" y="34" textAnchor="middle" fill="var(--color-fg)" fontSize="18" fontWeight="700">t = {formatNumber(sel.run.t[index]!, lang, { decimals: 2 })} d → {formatNumber(sel.run.t[Math.min(sel.run.t.length - 1, index + 1)]!, lang, { decimals: 2 })} d · Δt = {formatNumber(dt, lang, { decimals: 2 })} d</text>
-        {compartments.map((c) => <g key={c.key}><rect x={c.x} y="118" width="200" height="170" rx="16" fill="var(--color-surface)" stroke={c.tone} strokeWidth="2"/><text x={c.x + 18} y="151" fill="var(--color-fg-subtle)" fontSize="14">{c.key} · {c.label}</text><text x={c.x + 18} y="204" fill="var(--color-fg)" fontSize="25" fontFamily="var(--font-mono)">{formatNumber(c.value, lang, { decimals: 1 })}</text><text x={c.x + 18} y="233" fill="var(--color-fg-faint)" fontSize="13">{t('after step', 'después del paso')}</text><text x={c.x + 18} y="263" fill="var(--color-fg)" fontSize="19" fontFamily="var(--font-mono)">{formatNumber(c.after, lang, { decimals: 1 })}</text></g>)}
-        <path d="M290 180 H380" fill="none" stroke="var(--color-accent)" strokeWidth="3" markerEnd="url(#euler-arrow)"/><text x="335" y="160" textAnchor="middle" fill="var(--color-fg-subtle)" fontSize="12">−{formatNumber(infections, lang, { decimals: 1 })} S → I</text>
-        <path d="M590 230 H680" fill="none" stroke="var(--color-good)" strokeWidth="3" markerEnd="url(#euler-arrow)"/><text x="635" y="210" textAnchor="middle" fill="var(--color-fg-subtle)" fontSize="12">−{formatNumber(recoveries, lang, { decimals: 1 })} I → R</text>
+      {({ width, height }) => {
+      const font = (base: number) => Math.max(base, 14 / Math.min(width / 980, height / 510));
+      return width < 720 ? <MobileEuler width={width} height={height} lang={lang} index={index} lastIndex={sel.run.t.length - 1} time={sel.run.t[index]!} nextTime={sel.run.t[nextIndex]!} dt={dt} rows={compartments} infections={infections} recoveries={recoveries} residual={residual} /> : <svg viewBox="0 0 980 510" width={width} height={height} role="img" aria-label={t('Forward Euler update from the selected model step', 'Actualización de Euler explícito desde el paso seleccionado')} data-euler-step="" data-layout="desktop">
+        <text x="490" y="34" textAnchor="middle" fill="var(--color-fg)" fontSize={font(18)} fontWeight="700">t = {formatNumber(sel.run.t[index]!, lang, { decimals: 2 })} d → {formatNumber(sel.run.t[Math.min(sel.run.t.length - 1, index + 1)]!, lang, { decimals: 2 })} d · Δt = {formatNumber(dt, lang, { decimals: 2 })} d</text>
+        {compartments.map((c) => <g key={c.key}><rect x={c.x} y="118" width="200" height="170" rx="16" fill="var(--color-surface)" stroke={c.tone} strokeWidth="2"/><text x={c.x + 18} y="151" fill="var(--color-fg-subtle)" fontSize={font(14)}>{c.key} · {c.label}</text><text x={c.x + 18} y="204" fill="var(--color-fg)" fontSize={font(25)} fontFamily="var(--font-mono)">{formatNumber(c.value, lang, { decimals: 1 })}</text><text x={c.x + 18} y="233" fill="var(--color-fg-faint)" fontSize={font(13)}>{t('after step', 'después del paso')}</text><text x={c.x + 18} y="263" fill="var(--color-fg)" fontSize={font(19)} fontFamily="var(--font-mono)">{formatNumber(c.after, lang, { decimals: 1 })}</text></g>)}
+        <path d="M290 180 H380" fill="none" stroke="var(--color-accent)" strokeWidth="3" markerEnd="url(#euler-arrow)"/><text data-story-subject="infections" x="335" y="90" textAnchor="middle" fill="var(--color-fg-subtle)" fontSize={font(12)}>S → I: {formatNumber(infections, lang, { decimals: 1 })} {t('people', 'personas')}</text>
+        <path d="M590 230 H680" fill="none" stroke="var(--color-good)" strokeWidth="3" markerEnd="url(#euler-arrow)"/><text x="635" y="90" textAnchor="middle" fill="var(--color-fg-subtle)" fontSize={font(12)}>I → R: {formatNumber(recoveries, lang, { decimals: 1 })} {t('people', 'personas')}</text>
         <defs><marker markerUnits="userSpaceOnUse" id="euler-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="var(--color-accent)"/></marker></defs>
-        <text x="490" y="348" textAnchor="middle" fill="var(--color-fg)" fontSize="15" fontFamily="var(--font-mono)">Sₖ₊₁ = Sₖ − βSₖIₖΔt/N · Iₖ₊₁ = Iₖ + (βSₖIₖ/N − γIₖ)Δt · Rₖ₊₁ = Rₖ + γIₖΔt</text>
-        <text x="490" y="384" textAnchor="middle" fill="var(--color-fg-subtle)" fontSize="14">{t('population balance residual', 'residuo de balance poblacional')} = {formatNumber(residual, lang, { decimals: 6 })} {t('people', 'personas')}</text>
-        <line x1="90" x2="890" y1="435" y2="435" stroke="var(--color-border)" strokeWidth="3"/><circle cx={90 + index / Math.max(1, sel.run.t.length - 1) * 800} cy="435" r="9" fill="var(--color-accent)" data-linked-cursor-marker="" data-linked-cursor-position={index}/>
-      </svg>}
+        {['Sₖ₊₁ = Sₖ − βSₖIₖΔt/N', 'Iₖ₊₁ = Iₖ + (βSₖIₖ/N − γIₖ)Δt', 'Rₖ₊₁ = Rₖ + γIₖΔt'].map((equation, row) => <text key={equation} x="490" y={328 + row * 24} textAnchor="middle" fill="var(--color-fg)" fontSize={font(15)} fontFamily="var(--font-mono)">{equation}</text>)}
+        <text data-story-subject="balance" x="490" y="416" textAnchor="middle" fill="var(--color-fg-subtle)" fontSize={font(14)}>{t('population balance residual', 'residuo de balance poblacional')} = {formatNumber(residual, lang, { decimals: 6 })} {t('people', 'personas')}</text>
+        <line x1="90" x2="890" y1="470" y2="470" stroke="var(--color-border)" strokeWidth="3"/><circle cx={90 + index / Math.max(1, sel.run.t.length - 1) * 800} cy="470" data-story-subject="step" r="9" fill="var(--color-accent)" data-linked-cursor-marker="" data-linked-cursor-position={index}/>
+      </svg>; }}
     </Stage>
     <label data-caos-plot-control="" data-euler-step="" data-linked-cursor-marker="" data-linked-cursor-position={index}>{t('Euler step', 'Paso de Euler')} {index}/{sel.run.t.length - 1}<input aria-label={t('Scrub Euler step', 'Mover paso de Euler')} type="range" min={0} max={sel.run.t.length - 1} value={index} data-linked-cursor="" onChange={(event) => scrub(Number(event.currentTarget.value))}/></label>
     <p className="caos-plot-note">{t('population balance residual', 'residuo de balance poblacional')}: {formatNumber(residual, lang, { decimals: 6 })} {t('people', 'personas')} · {t('The before/after values come from the same live forward-Euler run.', 'Los valores antes/después vienen de la misma corrida Euler explícita en vivo.')}</p>
@@ -244,6 +225,11 @@ export function EulerStepView({ sel }: { sel: Selection | null }) {
 }
 
 /** A domain view of the SIR vector field: trajectory, analytically derived growth nullcline and a linked day readout. */
+function phaseFrame(width: number, height: number, mobile: boolean) {
+  return mobile ? { viewWidth: width, viewHeight: height, left: 86, right: width - 28, top: 36, bottom: height - 48 }
+    : { viewWidth: 960, viewHeight: 520, left: 90, right: 928, top: 24, bottom: 458 };
+}
+
 export function PhasePlaneView({ sel }: { sel: Selection | null }) {
   const lang = useShellLang();
   const sharedCursor = useLinkedView((state) => state.cursor);
@@ -261,12 +247,13 @@ export function PhasePlaneView({ sel }: { sel: Selection | null }) {
       scrub(event.key === 'Home' ? 0 : event.key === 'End' ? sel.run.t.length - 1 : Math.max(0, Math.min(sel.run.t.length - 1, index + (event.key === 'ArrowLeft' ? -1 : 1))));
       return;
     }
-    const r = event.currentTarget.getBoundingClientRect();
     const mobile = event.currentTarget.dataset.layout === 'mobile';
-    const viewWidth = mobile ? 360 : 960, viewHeight = mobile ? 230 : 520;
-    const px = ((event.clientX - r.left) / r.width) * viewWidth;
-    const py = ((event.clientY - r.top) / r.height) * viewHeight;
-    const left = mobile ? 84 : 90, right = mobile ? 316 : 928, top = mobile ? 28 : 24, bottom = mobile ? 164 : 458;
+    const transform = event.currentTarget.getScreenCTM();
+    if (!transform) return;
+    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
+    const px = point.x, py = point.y;
+    const view = event.currentTarget.viewBox.baseVal;
+    const { left, right, top, bottom } = phaseFrame(view.width, view.height, mobile);
     const maxI = Math.max(...sel.run.I) / n || 1;
     let best = 0, bestDistance = Infinity;
     for (let k = 0; k < sel.run.t.length; k += 1) {
@@ -282,8 +269,8 @@ export function PhasePlaneView({ sel }: { sel: Selection | null }) {
       {({ width, height }) => {
         const maxI = Math.max(...sel.run.I) / n || 1;
         const mobile = width < 520;
-        const viewWidth = mobile ? 360 : 960, viewHeight = mobile ? 230 : 520;
-        const left = mobile ? 84 : 90, right = mobile ? 316 : 928, top = mobile ? 28 : 24, bottom = mobile ? 164 : 458;
+        const { viewWidth, viewHeight, left, right, top, bottom } = phaseFrame(width, height, mobile);
+        const font = (base: number) => mobile ? Math.max(14, base) : Math.max(base, 13 / Math.min(width / 960, height / 520));
         const x = (s: number) => left + s * (right - left);
         const y = (i: number) => bottom - (i / maxI) * (bottom - top);
         const path = sel.run.S.map((value, k) => `${k ? 'L' : 'M'}${svgCoordinate(x(value / n))},${svgCoordinate(y(sel.run.I[k]! / n))}`).join(' ');
@@ -292,13 +279,14 @@ export function PhasePlaneView({ sel }: { sel: Selection | null }) {
         const px = x(current.s), py = y(current.i);
         return <svg viewBox={`0 0 ${viewWidth} ${viewHeight}`} width={width} height={height} role="img" aria-label={t('S-I phase plane. The vertical nullcline marks when infections stop growing.', 'Plano de fase S-I. La nulclina vertical marca cuándo dejan de crecer los contagios.')} tabIndex={0} onPointerMove={nearest} onFocus={() => scrub(peakIndex)} onKeyDown={nearest} data-phase-plane="" data-layout={mobile ? 'mobile' : 'desktop'}>
           <title>{t('S-I phase plane with live trajectory and threshold', 'Plano de fase S-I con trayectoria en vivo y umbral')}</title>
-          {[0, .25, .5, .75, 1].map((tick) => <g key={`x${tick}`}><line x1={x(tick)} x2={x(tick)} y1={top} y2={bottom} stroke="var(--color-border)"/><text x={x(tick)} y={mobile ? 183 : 482} textAnchor="middle" fill="var(--color-fg-subtle)" fontSize={mobile ? 9 : 13}>{formatNumber(tick * 100, lang, { decimals: 0 })}%</text></g>)}
-          {[0, .25, .5, .75, 1].map((tick) => <g key={`y${tick}`}><line x1={left} x2={right} y1={y(tick * maxI)} y2={y(tick * maxI)} stroke="var(--color-border)"/><text x={left - 7} y={y(tick * maxI) + 4} textAnchor="end" fill="var(--color-fg-subtle)" fontSize={mobile ? 10 : 13}>{formatNumber(tick * maxI * 100, lang, { decimals: 1 })}%</text></g>)}
-          <line x1={thresholdX} x2={thresholdX} y1={top} y2={bottom} stroke="var(--color-warn)" strokeWidth="2" strokeDasharray="7 5"/><text x={threshold > 1 ? thresholdX - 7 : thresholdX + 7} y={mobile ? 22 : 42} textAnchor={threshold > 1 ? 'end' : 'start'} fill="var(--color-warn)" fontSize={mobile ? 9 : 13}>{threshold > 1 ? 'S/N = γ/β (>100%)' : 'S/N = γ/β'}</text>
-          <path d={path} fill="none" stroke="var(--color-accent)" strokeWidth="3" strokeLinejoin="round"/>
-          <circle cx={px} cy={py} r="8" fill="var(--color-bad)" stroke="var(--color-bg)" strokeWidth="3" data-linked-cursor-marker="" data-linked-cursor-position={index}/>
-          <text x={mobile ? 200 : 500} y={mobile ? 218 : 512} textAnchor="middle" fill="var(--color-fg)" fontSize={mobile ? 9 : 14}>{t('Susceptible fraction S/N', 'Fracción susceptible S/N')}</text>
-          {!mobile && <text transform="translate(18 242) rotate(-90)" textAnchor="middle" fill="var(--color-fg)" fontSize="14">{t('Infected fraction I/N', 'Fracción contagiada I/N')}</text>}
+          {[0, .25, .5, .75, 1].map((tick) => <g key={`x${tick}`}><line x1={x(tick)} x2={x(tick)} y1={top} y2={bottom} stroke="var(--color-border)"/><text x={x(tick)} y={mobile ? bottom + 22 : 482} textAnchor="middle" fill="var(--color-fg-subtle)" fontSize={font(14)}>{formatNumber(tick * 100, lang, { decimals: 0 })}%</text></g>)}
+          {[0, .25, .5, .75, 1].map((tick) => <g key={`y${tick}`}><line x1={left} x2={right} y1={y(tick * maxI)} y2={y(tick * maxI)} stroke="var(--color-border)"/><text x={left - 7} y={y(tick * maxI) + 4} textAnchor="end" fill="var(--color-fg-subtle)" fontSize={font(14)}>{formatNumber(tick * maxI * 100, lang, { decimals: 1 })}%</text></g>)}
+          <line x1={thresholdX} x2={thresholdX} y1={top} y2={bottom} stroke="var(--color-warn)" strokeWidth="2" strokeDasharray="7 5"/><text x={viewWidth / 2} y={mobile ? 22 : 42} textAnchor="middle" fill="var(--color-warn)" fontSize={font(14)} data-story-subject="threshold">S/N = γ/β = {formatNumber(threshold * 100, lang, { decimals: 1 })}%{threshold > 1 ? ' (>100%)' : ''}</text>
+          <path data-phase-trajectory="" d={path} fill="none" stroke="var(--color-accent)" strokeWidth="3" strokeLinejoin="round"/>
+          <circle cx={x(sel.run.S[peakIndex]! / n)} cy={y(sel.run.I[peakIndex]! / n)} r="5" fill="var(--color-warn)" stroke="var(--color-bg)" strokeWidth="2" data-story-subject="peak"/>
+          <circle data-story-subject="current" cx={px} cy={py} r="8" fill="var(--color-bad)" stroke="var(--color-bg)" strokeWidth="3" data-linked-cursor-marker="" data-linked-cursor-position={index}/>
+          <text x={mobile ? (left + right) / 2 : 500} y={mobile ? height - 6 : 512} textAnchor="middle" fill="var(--color-fg)" fontSize={font(14)}>{t('Susceptible fraction S/N', 'Fracción susceptible S/N')}</text>
+          <text transform={`translate(18 ${mobile ? (top + bottom) / 2 : 242}) rotate(-90)`} textAnchor="middle" fill="var(--color-fg)" fontSize={font(14)}>{t('Infected fraction I/N', 'Fracción contagiada I/N')}</text>
         </svg>;
       }}
     </Stage>
