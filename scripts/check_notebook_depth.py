@@ -113,6 +113,18 @@ def table_cells(line: str) -> list[str]:
     return parts
 
 
+def split_inventory_table(lines: list[str]) -> bool:
+    rows = [table_cells(line) for line in lines]
+    starts = [index for index, row in enumerate(rows)
+              if row[:2] == ["id", "version"]
+              or (index + 1 < len(rows) and len(row) > 1 and len(row) == len(rows[index + 1])
+                  and all(re.fullmatch(r":?-+:?", cell) for cell in rows[index + 1]))]
+    edged_rows = [index for index, line in enumerate(lines) if line.lstrip().startswith("|")]
+    return len(starts) > 1 or bool(edged_rows and any(
+        len(rows[index]) < 2 and not lines[index].lstrip().startswith("|")
+        for index in range(edged_rows[0], edged_rows[-1] + 1)))
+
+
 def inventory_table(path: Path, heading: str | None, second: str, findings: list[str], root: Path,
                     *, schema_paths: bool = False) -> set[str]:
     name = path.relative_to(root).as_posix()
@@ -121,9 +133,19 @@ def inventory_table(path: Path, heading: str | None, second: str, findings: list
     except (OSError, UnicodeError) as exc:
         findings.append(f"{name}: cannot read inventory ({exc})")
         return set()
-    if schema_paths and sum(bool(re.fullmatch(r"##\s+(?:\d+\.\s*)?contract inventory\s*", line, re.I))
-                            for line in lines) > 1:
-        findings.append(f"{name}: more than one Contract inventory section")
+    if schema_paths:
+        sections = [index for index, line in enumerate(lines)
+                    if re.fullmatch(r"##\s+(?:\d+\.\s*)?contract inventory\s*", line, re.I)]
+        if len(sections) > 1:
+            findings.append(f"{name}: more than one Contract inventory section")
+            return set()
+        if sections:
+            start = sections[0]
+            stop = next((i for i in range(start + 1, len(lines)) if re.match(r"^#{1,2}\s", lines[i])), len(lines))
+            lines = lines[start:stop]
+            if split_inventory_table(lines):
+                findings.append(f"{name}: Contract inventory must contain one contiguous table")
+                return set()
     inside, table = heading is None, False
     width = 0
     separator_seen = False
@@ -135,11 +157,11 @@ def inventory_table(path: Path, heading: str | None, second: str, findings: list
             inside = heading is None or re.sub(r"^##\s+(?:\d+\.\s*)?", "", line).strip().lower() == heading
         if not inside:
             continue
-        if not line.lstrip().startswith("|"):
+        cells = table_cells(line)
+        if not line.lstrip().startswith("|") and not (schema_paths and len(cells) > 1):
             if table:
                 break
             continue
-        cells = table_cells(line)
         if cells[:2] == ["id", second] and not table:
             table = True
             width = len(cells)

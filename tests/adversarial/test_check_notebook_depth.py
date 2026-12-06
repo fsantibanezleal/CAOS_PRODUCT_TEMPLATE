@@ -207,6 +207,43 @@ def test_additional_contract_inventory_must_be_visible(tmp_path: Path, markup) -
     assert rejected.returncode == 1 and "no readable nonempty inventory table" in rejected.stdout
 
 
+@pytest.mark.parametrize("separator", ["\n", "\nAnother boundary follows.\n\n"])
+@pytest.mark.parametrize("outer_pipes", [True, False])
+def test_additional_contract_inventory_refuses_split_tables(tmp_path: Path, separator, outer_pipes) -> None:
+    root = product(tmp_path)
+    catalog = add_contract_catalog(root)
+    coverage_path = root / "notebooks/coverage.json"
+    coverage = json.loads(coverage_path.read_text(encoding="utf-8"))
+    coverage["contracts"]["learned-weights"] = [REL]
+    write_json(coverage_path, coverage)
+    first = catalog.read_text(encoding="utf-8")
+    assert run(root).returncode == 0
+    second_schema = "docs/contracts/schemas/learned-threshold.schema.json"
+    write_json(root / second_schema, {"type": "object"})
+    second = f"| id | version | schema |\n|---|---|---|\n| learned-threshold | 1.0.0 | `{second_schema}` |\n"
+    if not outer_pipes:
+        second = "\n".join(line.strip("|").strip() for line in second.splitlines()) + "\n"
+    catalog.write_text(first + separator + second, encoding="utf-8")
+    rejected = run(root)
+    assert rejected.returncode == 1 and "one contiguous table" in rejected.stdout and not rejected.stderr
+
+
+def test_additional_contract_inventory_accepts_omitted_outer_pipes(tmp_path: Path) -> None:
+    root = product(tmp_path)
+    catalog = add_contract_catalog(root)
+    contents = catalog.read_text(encoding="utf-8")
+    rows = "\n".join(line.strip("|").strip() for line in contents.splitlines())
+    catalog.write_text(rows + "\n\nProse may contain a literal A | B example.\n", encoding="utf-8")
+    omitted = run(root)
+    assert omitted.returncode == 1 and "contracts does not map learned-weights" in omitted.stdout
+    coverage_path = root / "notebooks/coverage.json"
+    coverage = json.loads(coverage_path.read_text(encoding="utf-8"))
+    coverage["contracts"]["learned-weights"] = [REL]
+    write_json(coverage_path, coverage)
+    accepted = run(root)
+    assert accepted.returncode == 0, accepted.stdout + accepted.stderr
+
+
 def test_cli_and_ci_are_static(tmp_path: Path) -> None:
     root = product(tmp_path)
     result = run(root, "--report")
