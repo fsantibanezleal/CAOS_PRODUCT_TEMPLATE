@@ -34,6 +34,44 @@ def _tech(repo: Path):
     return guard(repo, "check_tech_matrix.py")
 
 
+def _node_dependency(repo: Path, name: str) -> tuple[str, str, str]:
+    manifest = json.loads((repo / "frontend/package.json").read_text(encoding="utf-8"))
+    lock = json.loads((repo / "frontend/package-lock.json").read_text(encoding="utf-8"))
+    sections = [key for key in ("dependencies", "devDependencies") if name in manifest.get(key, {})]
+    assert len(sections) == 1, f"expected one declared {name} dependency"
+    section = sections[0]
+    return section, manifest[section][name], lock["packages"][f"node_modules/{name}"]["version"]
+
+
+def _set_node_spec(repo: Path, name: str, spec: str, *, record_in_lock: bool = False) -> None:
+    section, previous, _ = _node_dependency(repo, name)
+    assert previous != spec, f"the {name} plant would change nothing"
+    manifest = repo / "frontend/package.json"
+    doc = json.loads(manifest.read_text(encoding="utf-8"))
+    doc[section][name] = spec
+    manifest.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+    if record_in_lock:
+        lock = repo / "frontend/package-lock.json"
+        doc = json.loads(lock.read_text(encoding="utf-8"))
+        doc["packages"][""][section][name] = spec
+        lock.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+
+
+def _set_tech_version(repo: Path, name: str, version: str) -> None:
+    path = repo / SDD
+    lines = path.read_text(encoding="utf-8").splitlines()
+    changed = 0
+    for index, line in enumerate(lines):
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if line.startswith("|") and len(cells) >= 3 and cells[1].strip("`") == name:
+            assert cells[2] != version, f"the {name} SDD plant would change nothing"
+            cells[2] = version
+            lines[index] = "| " + " | ".join(cells) + " |"
+            changed += 1
+    assert changed == 1, f"expected exactly one {name} technology row, found {changed}"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def test_tech_the_slim_tree_passes(tech_repo: Path) -> None:
     r = guard(tech_repo, "check_tech_matrix.py", ok_marker="check_tech_matrix: OK")
     assert r.returncode == 0, r.stdout
@@ -47,38 +85,46 @@ def test_tech_t1b_a_pin_added_only_in_requirements_api(tech_repo: Path) -> None:
 
 
 def test_tech_t3_a_range_in_package_json_that_the_lock_does_not_record(tech_repo: Path) -> None:
-    edit(tech_repo, "frontend/package.json", '"react": "^19.3.0"', '"react": "^19.0.0"')
+    _, previous, locked = _node_dependency(tech_repo, "react")
+    spec = f"^{locked}" if previous != f"^{locked}" else f"~{locked}"
+    _set_node_spec(tech_repo, "react", spec)
     r = _tech(tech_repo)
-    assert r.returncode == 1 and "react" in r.stdout, r.stdout
+    assert r.returncode == 1 and "react" in r.stdout and "records" in r.stdout, r.stdout
 
 
 def test_tech_t3b_a_greater_than_range(tech_repo: Path) -> None:
-    edit(tech_repo, "frontend/package.json", '"vite": "8.3.5"', '"vite": ">=8.0.0"')
+    _, previous, locked = _node_dependency(tech_repo, "vite")
+    spec = f">={locked}" if previous != f">={locked}" else f">= {locked}"
+    _set_node_spec(tech_repo, "vite", spec)
     r = _tech(tech_repo)
-    assert r.returncode == 1 and "vite" in r.stdout, r.stdout
+    assert r.returncode == 1 and "vite" in r.stdout and "records" in r.stdout, r.stdout
 
 
 def test_tech_t3c_an_x_range_that_the_sdd_repeats(tech_repo: Path) -> None:
-    edit(tech_repo, "frontend/package.json", '"react": "^19.3.0"', '"react": "19.x"')
-    edit(tech_repo, SDD, "| react | 19.3.0 |", "| react | 19.x |")
+    _, _, locked = _node_dependency(tech_repo, "react")
+    spec = f"{locked.split('.')[0]}.x"
+    _set_node_spec(tech_repo, "react", spec, record_in_lock=True)
+    _set_tech_version(tech_repo, "react", spec)
     r = _tech(tech_repo)
-    assert r.returncode == 1 and "react" in r.stdout, r.stdout
+    assert r.returncode == 1 and f"pins {locked}" in r.stdout and f"table says {spec}" in r.stdout, r.stdout
 
 
 def test_tech_t8_a_range_the_lock_does_not_satisfy(tech_repo: Path) -> None:
-    edit(tech_repo, "frontend/package.json", '"vite": "8.3.5"', '"vite": "^9.0.0"')
+    _, _, locked = _node_dependency(tech_repo, "vite")
+    _set_node_spec(tech_repo, "vite", f"^{int(locked.split('.')[0]) + 1}.0.0", record_in_lock=True)
     r = _tech(tech_repo)
-    assert r.returncode == 1 and "vite" in r.stdout, r.stdout
+    assert r.returncode == 1 and "vite" in r.stdout and "does not satisfy" in r.stdout, r.stdout
 
 
 def test_tech_a_lock_whose_version_does_not_satisfy_its_own_spec(tech_repo: Path) -> None:
+    _, _, locked = _node_dependency(tech_repo, "vite")
+    incompatible = f"{int(locked.split('.')[0]) + 1}.0.0"
     lock = tech_repo / "frontend/package-lock.json"
     doc = json.loads(lock.read_text(encoding="utf-8"))
-    doc["packages"][""]["devDependencies"]["vite"] = "^9.0.0"
+    doc["packages"]["node_modules/vite"]["version"] = incompatible
     lock.write_text(json.dumps(doc, indent=2), encoding="utf-8")
-    edit(tech_repo, "frontend/package.json", '"vite": "8.3.5"', '"vite": "^9.0.0"')
     r = _tech(tech_repo)
-    assert r.returncode == 1 and "vite" in r.stdout and "8.3.5" in r.stdout, r.stdout
+    assert r.returncode == 1 and "vite" in r.stdout and "does not satisfy" in r.stdout and incompatible in r.stdout, r.stdout
 
 
 def test_tech_t4_a_dependency_in_optional_dependencies(tech_repo: Path) -> None:
