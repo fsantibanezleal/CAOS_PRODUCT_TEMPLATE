@@ -1,4 +1,5 @@
 // Shared copier boundary: invalid declarations must fail before overlay or hook side effects.
+// A product takes this file verbatim: these base-script tests must be adopted with the shared copier.
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
