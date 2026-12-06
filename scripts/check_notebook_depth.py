@@ -20,6 +20,7 @@ STRUCT = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = STRUCT
 spec.loader.exec_module(STRUCT)
 LANGS = ("en", "es")
+DEFAULT_CATALOG = "docs/contracts/catalog.md"
 SENSITIVITY = {"en": re.compile(r"sensitiv|parameter|robust|fail|break|limit|regime", re.I),
                "es": re.compile(r"sensibilidad|parámetro|parametro|robust|falla|quiebre|límite|limite|régimen|regimen", re.I)}
 OWN = {"en": re.compile(r"your own data|your data|own data|extend|adapt", re.I),
@@ -112,13 +113,17 @@ def table_cells(line: str) -> list[str]:
     return parts
 
 
-def inventory_table(path: Path, heading: str | None, second: str, findings: list[str], root: Path) -> set[str]:
+def inventory_table(path: Path, heading: str | None, second: str, findings: list[str], root: Path,
+                    *, schema_paths: bool = False) -> set[str]:
     name = path.relative_to(root).as_posix()
     try:
         lines = visible(path.read_text(encoding="utf-8"), drop_inline=False).splitlines()
     except (OSError, UnicodeError) as exc:
         findings.append(f"{name}: cannot read inventory ({exc})")
         return set()
+    if schema_paths and sum(bool(re.fullmatch(r"##\s+(?:\d+\.\s*)?contract inventory\s*", line, re.I))
+                            for line in lines) > 1:
+        findings.append(f"{name}: more than one Contract inventory section")
     inside, table = heading is None, False
     width = 0
     separator_seen = False
@@ -135,20 +140,23 @@ def inventory_table(path: Path, heading: str | None, second: str, findings: list
                 break
             continue
         cells = table_cells(line)
-        if cells[:2] == ["id", second]:
+        if cells[:2] == ["id", second] and not table:
             table = True
             width = len(cells)
-            if width < 3:
+            if width < 3 or (schema_paths and cells != ["id", "version", "schema"]):
                 findings.append(f"{name}: malformed inventory header")
         elif table and not separator_seen:
             separator_seen = len(cells) == width and all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells)
             if not separator_seen:
                 findings.append(f"{name}: inventory header has no valid Markdown separator row")
-        elif table and cells and cells[0]:
+        elif table and (schema_paths or (cells and cells[0])):
             if len(cells) != width or any(not value for value in cells):
-                findings.append(f"{name}: malformed inventory row {cells[0]!r}")
+                findings.append(f"{name}: malformed inventory row {(cells[0] if cells else '')!r}")
             elif cells[0] in ids:
                 findings.append(f"{name}: duplicate inventory ID {cells[0]!r}")
+            elif schema_paths and (len(cells) != 3 or not valid_relative(cells[2], ".json")
+                                   or not contained(root / cells[2], root) or not (root / cells[2]).is_file()):
+                findings.append(f"{name}: invalid schema path for {cells[0]!r}: {cells[2:]!r}")
             else:
                 ids.add(cells[0])
     if not table or not ids:
@@ -160,16 +168,39 @@ def contained(path: Path, root: Path) -> bool:
     return path.resolve().is_relative_to(root.resolve())
 
 
+def contract_catalog_ids(root: Path, product: dict, findings: list[str]) -> set[str]:
+    paths = product.get("contract_catalogs", [DEFAULT_CATALOG])
+    if (not isinstance(paths, list) or DEFAULT_CATALOG not in paths
+            or not all(valid_relative(name, ".md") for name in paths)):
+        raise ValueError(f"contract_catalogs must list repository-relative Markdown paths including {DEFAULT_CATALOG}")
+    ids: set[str] = set()
+    seen: set[Path] = set()
+    for name in paths:
+        path = root / name
+        resolved = path.resolve()
+        if not contained(path, root) or not path.is_file() or resolved in seen:
+            raise ValueError(f"contract_catalogs has missing, duplicate or escaping path {name!r}")
+        seen.add(resolved)
+        additional = name != DEFAULT_CATALOG
+        found = inventory_table(path, "contract inventory" if additional else None, "version", findings, root,
+                                schema_paths=additional)
+        for duplicate in sorted(ids & found):
+            findings.append(f"{name}: duplicate contract ID {duplicate!r} across catalogs")
+        ids.update(found)
+    return ids
+
+
 def inventories(root: Path, findings: list[str]) -> dict[str, set[str]]:
     wanted = {
         "methods": inventory_table(root / "docs/design/SDD.md", "method ladder", "tier", findings, root),
-        "contracts": inventory_table(root / "docs/contracts/catalog.md", None, "version", findings, root),
+        "contracts": set(),
         "stages": set(), "packages": set(),
     }
     try:
         product = json.loads((root / "product.json").read_text(encoding="utf-8"))
         if not isinstance(product, dict):
             raise ValueError("must be an object")
+        wanted["contracts"] = contract_catalog_ids(root, product, findings)
         packages = product.get("method_packages", [])
         if not isinstance(packages, list) or any(not isinstance(p, str) or not p.strip() for p in packages):
             raise ValueError("method_packages must be a list of nonempty distribution names")
