@@ -143,7 +143,7 @@ resolves it to. The runtimes are Python 3.12 (CI; the device's venv may be newer
 | shell | @fasl-work/caos-app-shell | 0.26.4 | the shared app shell with ADR-0082 story framing, full-width configurable Focus stages, preserved context and controls, URL-restored view state, measured stage geometry, settled callout measurement, stable chart redraws, natural plot-card headers, responsive callout values, correct fitted-deck semantics and chart readouts that wrap and keep the keyboard crosshair (pinned exactly, ADR-0078) | a hand-rolled shell, forbidden by ADR-0078 |
 | web | react | 19.3.0 | the UI | none: the shell requires it |
 | web | react-dom | 19.3.0 | the UI renderer | none: the shell requires it |
-| web | react-router | 8.4.0 | the routes | none: the shell requires it |
+| web | react-router | 8.5.3 | declarative browser routes; supports Node 22.22 or newer | Framework SSR and RSC are not used by this static app |
 | web | zustand | 5.0.15 | the workbench selection store | redux, rejected: one store of a few keys |
 | web | katex | 0.19.1 | typeset equations on the pages | MathJax, rejected: heavier and slower to render |
 | web | lucide-react | 1.52.0 | icons | the shell's own set where it has one |
@@ -152,7 +152,7 @@ resolves it to. The runtimes are Python 3.12 (CI; the device's venv may be newer
 | build | @vitejs/plugin-react | 6.1.1 | the React transform for vite | none |
 | build | typescript | 5.9.3 | type check of the web and the generated contract types | none |
 | build | openapi-typescript | 7.13.0 | generates `contract.gen.ts` from the OpenAPI document | hand-written types, rejected: they drift (the build checks them) |
-| build | minimatch | 11.0.1 | scoped patched glob dependency for the contract generator; the guarded adapter preserves its legacy consumer | Redocly 2.x override rejected: incompatible private imports |
+| build | minimatch | 11.0.10 | scoped patched glob dependency for the contract generator; exact-version and vendor-byte adapter preserves its legacy consumer | Redocly 2.x has incompatible private imports; returning to 5.1.9 would require separately retiring the adapter |
 | build | @types/node | 24.19.1 | types of the build scripts | none |
 | build | @types/react | 19.3.0 | types of React | none |
 | build | @types/react-dom | 19.3.0 | types of React DOM | none |
