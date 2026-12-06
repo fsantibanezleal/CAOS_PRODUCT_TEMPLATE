@@ -2,6 +2,13 @@
 
 All notable changes to this template. Versions are X.XX.XXX; VERSION is the single source; every release is tagged.
 
+## Unreleased
+
+### Fixed
+
+- Accept patched minimatch 11.0.10 for contract generation while retaining exact Redocly source hashes and refusing the superseded vulnerable dependency.
+- Derive technology-matrix adversaries from the installed manifest and lock so dependency upgrades keep testing real disagreements, incompatible ranges and unresolved SDD versions.
+
 ## [0.15.017] - 2026-11-30
 
 ### Changed
