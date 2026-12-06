@@ -4,6 +4,7 @@ import { linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, 
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { prepareCodegenCompatibility } from './codegen-compatibility.mjs';
 
@@ -137,5 +138,41 @@ test('adversarial: a previously loaded unadapted consumer is refused', (t) => {
     assert.equal(readFileSync(f.utils, 'utf8'), original);
   } finally {
     delete fixtureRequire.cache[f.utils];
+  }
+});
+
+test('integration: the actual supported matcher preserves header patterns and literal punctuation', async () => {
+  prepareCodegenCompatibility(fileURLToPath(new URL('..', import.meta.url)));
+  const utilsPath = producer.resolve('@redocly/openapi-core/lib/utils.js');
+  const redocly = createRequire(utilsPath);
+  assert.equal(redocly('minimatch/package.json').version, '11.0.10');
+  const matcher = redocly('minimatch');
+  assert.equal(typeof matcher.minimatch, 'function');
+  for (const literal of ['!notes.md', '#notes.md', 'file[1].json']) {
+    assert.equal(matcher.minimatch(literal, matcher.escape(literal)), true);
+    assert.equal(matcher.minimatch('unrelated.txt', matcher.escape(literal)), false);
+  }
+  const { readFileFromUrl } = producer('@redocly/openapi-core/lib/utils.js');
+  const cases = [
+    ['https://api.example.test/v1/cases', 'https://api.example.test/v1/*', true],
+    ['https://other.example.test/v1/cases', 'https://api.example.test/v1/*', false],
+    ['https://api.example.test/v1/cases', 'api.example.test/v1/*', true],
+    ['https://api.example.test/v2/cases', 'api.example.test/v1/*', false],
+    ['https://api.example.test/v1/file[1].json', 'api.example.test/v1/file[[]1[]].json', true],
+    ['https://api.example.test/v1/file2.json', 'api.example.test/v1/file[[]1[]].json', false],
+  ];
+  for (const [url, pattern, matches] of cases) {
+    let calls = 0;
+    const result = await readFileFromUrl(url, {
+      headers: [{ name: 'x-contract-fixture', value: 'bounded', matches: pattern }],
+      customFetch: async (actualUrl, options) => {
+        calls += 1;
+        assert.equal(actualUrl, url);
+        assert.deepEqual(options.headers, matches ? { 'x-contract-fixture': 'bounded' } : {});
+        return new Response('{}', { headers: { 'content-type': 'application/json' } });
+      },
+    });
+    assert.equal(calls, 1);
+    assert.deepEqual(result, { body: '{}', mimeType: 'application/json' });
   }
 });

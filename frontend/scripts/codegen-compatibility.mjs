@@ -1,5 +1,5 @@
 // MIT Redocly 1.34.22 expects the old callable CommonJS minimatch export.
-// Adapt just that binding to patched minimatch 11.0.10, before loading OpenAPI TS.
+// Adapt just that binding to reviewed minimatch 11.0.10, before loading OpenAPI TS.
 // Exact hashes deliberately refuse dependency updates until reviewed. No loader hook.
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
