@@ -2,6 +2,7 @@ import { Callout, Cite, DocPage, DocSection, Equation, ExecutiveView, Figure, Gl
 import executive from '../../../content/executive.json';
 import product from '../../../product.json';
 import { L, P, useT } from '../content/bi';
+import { FlowFigure } from '../content/figures';
 
 /** The Introduction has two views (problem-context-first): the executive view, first and the default, rendered by the shell
  *  from content/executive.json, and the technical view. The product writes the data file; it never designs the executive view. */
@@ -39,19 +40,7 @@ function PipelineFigure() {
     t('Replay in the site', 'Reproducir en el sitio'),
     t('Re-run live', 'Recalcular en vivo'),
   ];
-  return (
-    <svg className="fig-svg wide" viewBox="0 0 640 120" role="img" aria-label={t('The four stages of the build', 'Las cuatro etapas de la compilación')}>
-      {stages.map((label, i) => (
-        <g key={i} transform={`translate(${10 + i * 160} 30)`}>
-          <rect width="128" height="60" rx="8" fill="var(--color-surface-2)" stroke="var(--color-border)" strokeWidth="1.5" />
-          <text x="64" y="36" textAnchor="middle" fontSize="14" fontWeight="600" fill="var(--color-fg)">
-            {label}
-          </text>
-          {i < stages.length - 1 && <path d="M 132 30 L 154 30 M 148 24 L 154 30 L 148 36" fill="none" stroke="var(--color-fg-faint)" strokeWidth="2" strokeLinecap="round" />}
-        </g>
-      ))}
-    </svg>
-  );
+  return <FlowFigure stages={stages} label={t('The four stages of the build', 'Las cuatro etapas de la compilación')}/>;
 }
 
 function TechnicalView() {
