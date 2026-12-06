@@ -11,7 +11,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from planting import add_schema, make_tree
+from planting import add_schema, document_guard_tree, make_tree
 
 ROOT = Path(__file__).resolve().parents[2]
 SKIP = shutil.ignore_patterns("node_modules", "dist", "gate-output", "__pycache__", ".venv*", ".git", ".pytest_cache",
@@ -58,10 +58,7 @@ def sdd_repo(tmp_path: Path) -> Path:
     return add_schema(make_tree(tmp_path / "repo", *SDD_INPUTS))
 
 
-DOC_INPUTS = ("scripts/check_documents.py", "scripts/check_contracts.py", "tests/contracts/contract_schemas.py", "docs/contracts", "data", "models")
-
-
 @pytest.fixture
 def docs(tmp_path: Path) -> Path:
-    """The inputs the document guard reads (check_documents.py), copied into a slim tree to plant one defect in."""
-    return make_tree(tmp_path / "repo", *DOC_INPUTS)
+    """A small admitted root/provider/example inventory for generic structural plants."""
+    return document_guard_tree(tmp_path / "repo")
