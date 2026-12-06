@@ -101,8 +101,25 @@ async function measure(page, specs, context) {
     });
   }, { specs, lang: context.lang });
   const problems = records.filter(r => r.error || !r.subjectVisible || !r.cardVisible || !r.source || r.distance > 2 || r.value !== r.expectedValue || r.unit !== r.expectedUnit);
+  const evidence = await page.locator('.template-story-evidence').innerText();
+  const semantic = { regime: context.regime, evidence };
+  if (context.step === 'phase') {
+    const phrase = context.lang === 'es'
+      ? { unseeded: /I permanece en cero/, declining: /máximo es la (primera muestra|muestra inicial)/, growing: /horizonte mostrado termina/, turning: /máximo interior/ }[context.regime]
+      : { unseeded: /I remains zero/, declining: /maximum is the (first|initial) sample/, growing: /displayed horizon ends/, turning: /interior maximum/ }[context.regime];
+    semantic.regimeCorrect = phrase.test(evidence) && !/trajectory turns when|trayectoria gira cuando/i.test(evidence);
+    if (!semantic.regimeCorrect) problems.push({ error: 'phase prose contradicts the independently evaluated finite-trajectory regime', semantic });
+  }
+  if (context.step === 'method') {
+    const terminal = specs.find(spec => spec.id === 'step').value === context.lastIndex;
+    const source = records.find(record => record.id === 'step')?.source ?? '';
+    const phrase = terminal ? (context.lang === 'es' ? /sin paso siguiente/ : /no following update/)
+      : (context.lang === 'es' ? /Δt = 0,25 días/ : /Δt = 0\.25 day/);
+    semantic.sourceCorrect = phrase.test(source);
+    if (!semantic.sourceCorrect) problems.push({ error: 'selected update source contradicts actual dt or terminal no-update state', source, terminal });
+  }
   if (await page.locator('[data-caos-callout]').count() !== 3) problems.push({ error: 'each admitted step requires exactly three cards' });
-  return { context, records, problems };
+  return { context, records, semantic, problems };
 }
 test('adversarial: story callouts identify visible subjects and live quantities', async () => {
 const results = [], controls = [];
@@ -112,13 +129,24 @@ try {
   browser = await chromium.launch({ headless: true, args: ['--no-proxy-server'] });
   for (const width of baseline ? [390] : [390, 768, 1280]) for (const lang of baseline ? ['en'] : ['en', 'es']) for (const theme of baseline ? ['light'] : ['light', 'dark']) for (const caseId of baseline ? ['EX02_epidemic'] : ['EX02_epidemic', 'EX01_subcritical', 'CTRL_degenerate']) {
     const p = JSON.parse(await readFile(join(root, `data/derived/manifests/${caseId}.json`), 'utf8')).params, run = reference(p);
+    console.log('Story subject profile', JSON.stringify({ width, lang, theme, caseId }));
     const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 1024 } });
+    const pending = new Set(), networkErrors = [];
+    page.on('request', request => pending.add(request.url()));
+    page.on('requestfinished', request => pending.delete(request.url()));
+    page.on('requestfailed', request => { pending.delete(request.url()); networkErrors.push({ url: request.url(), failure: request.failure() }); });
+    page.on('pageerror', error => networkErrors.push({ pageError: error.message }));
     await page.addInitScript(({ lang, theme }) => { localStorage.setItem('caos.lang', lang); localStorage.setItem('caos.theme', theme); }, { lang, theme });
     for (const step of ['context', 'phase', 'decision', 'method']) {
-      await page.goto(`${server.url.replace(/\/$/, '')}/story/${step}?case=${caseId}`, { waitUntil: 'domcontentloaded' });
+      try {
+        await page.goto(`${server.url.replace(/\/$/, '')}/story/${step}?case=${caseId}`, { waitUntil: 'domcontentloaded' });
+      } catch (error) {
+        await writeFile(join(output, 'navigation-failure.json'), JSON.stringify({ width, lang, theme, caseId, step, error: error.message, currentUrl: page.url(), pending: [...pending], networkErrors, completedStates: results.length }, null, 2));
+        throw error;
+      }
       await page.locator('[data-caos-callout]').first().waitFor(); await settle(page);
       let index = step === 'method' ? 0 : run.peak, metric = 'attack';
-      const context = { width, lang, theme, caseId, step, state: 'entry' };
+      const context = { width, lang, theme, caseId, step, state: 'entry', lastIndex: run.rows.length - 1, regime: !(run.rows[run.peak].I > 0) ? 'unseeded' : run.peak === 0 ? 'declining' : run.peak === run.rows.length - 1 ? 'growing' : 'turning' };
       const specs = () => expected(step, p, run, index, metric, lang);
       const initialSpecs = specs();
       results.push(await measure(page, initialSpecs, context));
@@ -182,6 +210,24 @@ try {
           results.push(await measure(page, specs(), { ...context, state: 'wider-font' }));
         }
       }
+      if (!baseline && width === 390 && lang === 'en' && theme === 'light' && caseId === 'EX01_subcritical' && step === 'phase') {
+        const paragraph = page.locator('.template-story-evidence p').first();
+        const previous = await paragraph.innerText();
+        await paragraph.evaluate(node => { node.textContent = 'The trajectory turns when susceptible fraction crosses the threshold.'; });
+        const falseTurn = await measure(page, specs(), context);
+        assert.ok(falseTurn.problems.some(problem => problem.error?.includes('phase prose')), 'false observed crossing in a declining trajectory must fail');
+        controls.push({ name: 'false-regime-prose', measurement: falseTurn });
+        await paragraph.evaluate((node, text) => { node.textContent = text; }, previous);
+      }
+      if (plantHere && step === 'method') {
+        const source = page.locator('[data-caos-callout="step"] .caos-callout-source');
+        const previous = await source.innerText();
+        await source.evaluate(node => { node.textContent = 'Live engine · Δt = 0.25 day'; });
+        const staleDt = await measure(page, specs(), context);
+        assert.ok(staleDt.problems.some(problem => problem.error?.includes('selected update source')), 'configured dt cannot describe a terminal no-update sample');
+        controls.push({ name: 'stale-terminal-dt-source', measurement: staleDt });
+        await source.evaluate((node, text) => { node.textContent = text; }, previous);
+      }
       if (plantHere && (step === 'method' || step === 'decision')) {
         const id = step === 'method' ? 'step' : 'v0';
         const strong = page.locator(`[data-caos-callout="${id}"] strong`);
@@ -196,10 +242,11 @@ try {
       }
       await page.screenshot({ path: join(output, `${width}-${lang}-${theme}-${caseId}-${step}.png`), fullPage: true });
     }
+    await writeFile(join(output, 'measurements.partial.json'), JSON.stringify({ results, controls }, null, 2));
     await page.close();
   }
   await writeFile(join(output, 'measurements.json'), JSON.stringify({ results, controls }, null, 2));
-  if (!baseline) assert.equal(controls.length, 7, 'all seven semantic fault controls executed');
+  if (!baseline) assert.equal(controls.length, 9, 'all nine semantic fault controls executed');
   const failed = results.filter(r => r.problems.length);
   assert.deepEqual(failed, [], `Scientific subjects: ${JSON.stringify(failed.slice(0, 3))}`);
   console.log(`Story subjects: ${results.length} actual rendered states passed`);

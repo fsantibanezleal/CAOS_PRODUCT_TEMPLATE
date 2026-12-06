@@ -7,17 +7,9 @@ import { caseAbsent } from '../readiness/readiness';
 import { useReadiness } from '../readiness/useReadiness';
 import { EulerStepView, eulerStepAt, PhasePlaneView, SystemDiagramView } from '../workbench/views';
 import { COVERAGE, type Selection } from '../workbench/model';
+import { phaseNarrative } from '../workbench/phaseNarrative';
 import { StoryStage, type SubjectCallout } from './StorySubjects';
 import './story.css';
-
-/**
- * A callout anchor written as a fraction of the drawing, moved to the fraction of the whole stage it falls on once the
- * header band the cards take is measured: the drawing starts under the band, so an anchor never lands under a card.
- */
-export function anchorInDrawing(anchor: { x: number; y: number }, band: number, stageHeight: number): { x: number; y: number } {
-  if (!(stageHeight > 0) || !(band > 0) || band >= stageHeight) return anchor;
-  return { x: anchor.x, y: (band + anchor.y * (stageHeight - band)) / stageHeight };
-}
 
 /** The height the drawing keeps on a phone under the callout band: the four views' controls and labels fit in it. */
 export const PHONE_DRAWING_FLOOR = 490;
@@ -86,6 +78,7 @@ export function Story() {
   </section>;
 
   const values = readout(sel, lang);
+  const phase = phaseNarrative(sel);
   const peakIndex = sel.run.I.reduce((best, value, index) => value > sel.run.I[best]! ? index : best, 0);
   const contextIndex = Math.max(0, Math.min(sel.run.t.length - 1, sharedCursor ?? peakIndex));
   const source = { en: `Live TypeScript run · ${sel.data.manifest.case_id}`, es: `Ejecución TypeScript en vivo · ${sel.data.manifest.case_id}` };
@@ -112,7 +105,7 @@ export function Story() {
         source: { en: `Live TypeScript · ${metric === 'attack' ? 'attack rate' : 'peak infections'} · ${sel.data.manifest.case_id}`, es: `TypeScript en vivo · ${metric === 'attack' ? 'tasa de ataque' : 'pico de contagios'} · ${sel.data.manifest.case_id}` } };
     }),
     method: [
-      { id: 'step', eyebrow: { en: 'MODEL STEP', es: 'PASO DEL MODELO' }, value: formatNumber(methodStep.index, lang, { decimals: 0 }), unit: { en: 'Euler updates', es: 'pasos de Euler' }, state: 'selected', subject: '[data-story-subject="step"]', source: { en: 'Live engine · Δt = 0.25 day', es: 'Motor en vivo · Δt = 0,25 días' } },
+      { id: 'step', eyebrow: { en: 'MODEL STEP', es: 'PASO DEL MODELO' }, value: formatNumber(methodStep.index, lang, { decimals: 0 }), unit: { en: 'Euler updates', es: 'pasos de Euler' }, state: 'selected', subject: '[data-story-subject="step"]', source: methodStep.dt === 0 ? { en: 'Terminal sample · no following update', es: 'Muestra final · sin paso siguiente' } : { en: `Live engine · Δt = ${formatNumber(methodStep.dt, 'en', { decimals: 2 })} day`, es: `Motor en vivo · Δt = ${formatNumber(methodStep.dt, 'es', { decimals: 2 })} días` } },
       { id: 'infections', eyebrow: { en: 'NEW INFECTIONS', es: 'NUEVOS CONTAGIOS' }, value: formatNumber(newInfections, lang, { decimals: 2 }), unit: { en: 'people', es: 'personas' }, state: 'warning', subject: '[data-story-subject="infections"]', source: { en: 'βSIΔt/N · forward Euler', es: 'βSIΔt/N · Euler explícito' } },
       { id: 'balance', eyebrow: { en: 'MASS BALANCE', es: 'BALANCE POBLACIONAL' }, value: formatNumber(methodStep.massBalance, lang, { decimals: 6 }), unit: { en: 'people', es: 'personas' }, state: 'normal', subject: '[data-story-subject="balance"]', source: { en: 'S + I + R conserved by the update', es: 'S + I + R conservado por la actualización' } },
     ],
@@ -120,9 +113,9 @@ export function Story() {
 
   const steps: StoryStep[] = [
     { id: 'context', number: 1, verb: { en: 'Read the outbreak', es: 'Leer el brote' }, headline: { en: `R₀ is ${values.r0} in this case`, es: `R₀ es ${values.r0} en este caso` }, summary: { en: 'The boxes show compartment populations at one model day; arrows show the equation-derived flows.', es: 'Los bloques muestran las poblaciones por compartimento en un día; las flechas muestran los flujos derivados de las ecuaciones.' }, href: '', accent: 1, stage: null, panel: null },
-    { id: 'phase', number: 2, verb: { en: 'Find the turning point', es: 'Encontrar el punto de giro' }, headline: { en: `I peaks at ${values.peak} on day ${values.day}`, es: `I alcanza ${values.peak} en el día ${values.day}` }, summary: { en: 'The nullcline S/N = γ/β marks where infections stop growing.', es: 'La nulclina S/N = γ/β marca dónde dejan de crecer los contagios.' }, href: '', accent: 2, stage: null, panel: null },
+    { id: 'phase', number: 2, verb: { en: 'Find the turning point', es: 'Encontrar el punto de giro' }, headline: phase.kind === 'unseeded' ? { en: 'No initial infection in this case', es: 'Sin contagio inicial en este caso' } : { en: `Maximum I is ${values.peak} on day ${values.day}`, es: `El máximo de I es ${values.peak} en el día ${values.day}` }, summary: phase.summary, href: '', accent: 2, stage: null, panel: null },
     { id: 'decision', number: 3, verb: { en: 'Compare interventions', es: 'Comparar intervenciones' }, headline: { en: `The reference attack rate is ${values.attack}%`, es: `La tasa de ataque de referencia es ${values.attack}%` }, summary: { en: 'All three scenarios use the same case, horizon and live engine.', es: 'Los tres escenarios usan el mismo caso, horizonte y motor en vivo.' }, href: '', accent: 3, stage: null, panel: null },
-    { id: 'method', number: 4, verb: { en: 'Inspect one update', es: 'Inspeccionar un paso' }, headline: { en: 'Euler advances by 0.25 day per step', es: 'Euler avanza 0,25 días en cada paso' }, summary: { en: 'The selected cursor exposes compartment updates, flows and the population residual.', es: 'El cursor expone las actualizaciones, los flujos y el residuo poblacional.' }, href: '', accent: 4, stage: null, panel: null },
+    { id: 'method', number: 4, verb: { en: 'Inspect one update', es: 'Inspeccionar un paso' }, headline: { en: 'The configured Euler grid is 0.25 day', es: 'La malla Euler configurada es de 0,25 días' }, summary: { en: 'The selected cursor exposes compartment updates, flows and the population residual.', es: 'El cursor expone las actualizaciones, los flujos y el residuo poblacional.' }, href: '', accent: 4, stage: null, panel: null },
   ];
   const params = new URLSearchParams({ case: sel.data.manifest.case_id });
   if (safeFrom) params.set('from', safeFrom);
@@ -132,9 +125,9 @@ export function Story() {
   const statePicker = <div className="template-story-state-picker" aria-label={t('Select a compartment', 'Seleccionar un compartimento')}>{(['S', 'I', 'R'] as const).map((id) => <button key={id} type="button" data-linked-id={id} data-linked-view="panel" data-linked-selected={(selectedState ?? 'I') === id ? 'true' : 'false'} aria-pressed={(selectedState ?? 'I') === id} onClick={() => selectState(id, 'panel')}>{id} · {id === 'S' ? t('Susceptible', 'Susceptibles') : id === 'I' ? t('Infectious', 'Contagiados') : t('Recovered', 'Recuperados')}</button>)}</div>;
   const panels = [
     <><p>{t('The case starts with', 'El caso comienza con')} <strong>{values.population} {t('people', 'personas')}</strong> {t('and a basic reproduction ratio of', 'y una razón de reproducción básica de')} <strong>{values.r0}</strong>.</p><p>{t('At the linked day', 'En el día enlazado')} <strong>{scrubbed.day}</strong>: S = <strong>{scrubbed.susceptible}</strong>, I = <strong>{scrubbed.infected}</strong>.</p>{statePicker}<small>{t('Source: case manifest and synthetic replay trace.', 'Fuente: manifiesto del caso y traza de reproducción sintética.')}</small></>,
-    <><p>{t('The trajectory turns when susceptible fraction crosses', 'La trayectoria gira cuando la fracción susceptible cruza')} <strong>S/N = γ/β = {formatNumber(sel.gamma / sel.beta * 100, lang, { decimals: 2 })}%</strong>.</p><p>{t('At the linked day', 'En el día enlazado')} <strong>{scrubbed.day}</strong>: S = <strong>{scrubbed.susceptible}</strong>, I = <strong>{scrubbed.infected}</strong>.</p>{statePicker}<small>{t('Threshold is derived from the model equation; the trajectory is a live synthetic calculation.', 'El umbral se deriva de la ecuación del modelo; la trayectoria es un cálculo sintético en vivo.')}</small></>,
+    <><p>{pick(phase.description, lang)}</p><p>{t('Model growth threshold', 'Umbral de crecimiento del modelo')}: <strong>S/N = γ/β = {formatNumber(sel.gamma / sel.beta * 100, lang, { decimals: 2 })}%</strong>.</p><p>{t('At the linked day', 'En el día enlazado')} <strong>{scrubbed.day}</strong>: S = <strong>{scrubbed.susceptible}</strong>, I = <strong>{scrubbed.infected}</strong>.</p>{statePicker}<small>{t('Threshold is derived from the model equation; the trajectory is a live synthetic calculation.', 'El umbral se deriva de la ecuación del modelo; la trayectoria es un cálculo sintético en vivo.')}</small></>,
     <><p>{t('Compare zero, 30% and 60% immunisation using the same initial case parameters.', 'Compare 0%, 30% y 60% de inmunización con los mismos parámetros iniciales.')}</p><p>{t('The current case reaches', 'El caso actual alcanza')} <strong>{values.attack}% {t('attack rate', 'de tasa de ataque')}</strong> {t('and', 'y')} <strong>{values.peak} {t('peak infections', 'contagios máximos')}</strong> {t('without immunisation.', 'sin inmunización.')}</p><p>{t('The shared cursor remains on day', 'El cursor compartido permanece en el día')} <strong>{scrubbed.day}</strong>.</p>{statePicker}<small>{t('Scenarios are recomputed by the live TypeScript engine; all inputs are synthetic.', 'Los escenarios se recalculan con el motor TypeScript en vivo; todos los datos son sintéticos.')}</small></>,
-    <><p>{t('The shared cursor selects step', 'El cursor compartido selecciona el paso')} <strong>{methodStep.index}</strong> {t('of the live forward-Euler trace.', 'de la traza Euler explícita en vivo.')}</p><p>ΔS = −βSIΔt/N · ΔI = βSIΔt/N − γIΔt · ΔR = γIΔt</p><p>{t('Euler is first order; this view displays the exact discrete update and its balance residual from the same selected run.', 'Euler es de primer orden; esta vista muestra la actualización discreta exacta y su residuo de balance del mismo cálculo.')}</p>{statePicker}<small>{t('Source: live TypeScript engine, DT = 0.25 day; synthetic case values are recomputed in the browser.', 'Fuente: motor TypeScript en vivo, DT = 0,25 días; los valores sintéticos se recalculan en el navegador.')}</small></>,
+    <><p>{t('The shared cursor selects step', 'El cursor compartido selecciona el paso')} <strong>{methodStep.index}</strong> {t('of the live forward-Euler trace.', 'de la traza Euler explícita en vivo.')}</p><p>{methodStep.dt === 0 ? t('This terminal sample has no following Euler update.', 'Esta muestra final no tiene una actualización Euler posterior.') : t('The selected update uses Δt = ', 'La actualización seleccionada usa Δt = ') + formatNumber(methodStep.dt, lang, { decimals: 2 }) + t(' day.', ' días.')}</p><p>ΔS = −βSIΔt/N · ΔI = βSIΔt/N − γIΔt · ΔR = γIΔt</p><p>{t('Euler is first order; this view displays the exact discrete update and its balance residual from the same selected run.', 'Euler es de primer orden; esta vista muestra la actualización discreta exacta y su residuo de balance del mismo cálculo.')}</p>{statePicker}<small>{t('Source: live TypeScript engine, DT = 0.25 day; synthetic case values are recomputed in the browser.', 'Fuente: motor TypeScript en vivo, DT = 0,25 días; los valores sintéticos se recalculan en el navegador.')}</small></>,
   ];
   steps.forEach((item, i) => {
     item.href = `/story/${item.id}?${params.toString()}`;

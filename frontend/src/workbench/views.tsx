@@ -1,4 +1,5 @@
 import { MobileSystem, MobileEuler } from './mobile-diagrams';
+import { phaseNarrative } from './phaseNarrative';
 // The views of the selected case. Each is a PlotCard with its lane and provenance, keyed by the selection it shows;
 // a view whose data is not there yet declares data-state="loading" (the gate waits for it, a reader sees why).
 import {
@@ -291,7 +292,7 @@ export function PhasePlaneView({ sel }: { sel: Selection | null }) {
       }}
     </Stage>
     <p className="template-phase-readout" aria-live="polite" data-phase-readout="">{t('Day', 'Día')} <strong>{formatNumber(current.day, lang, { decimals: 2 })}</strong> · S/N <strong>{formatNumber(current.s * 100, lang, { decimals: 2 })}%</strong> · I/N <strong>{formatNumber(current.i * 100, lang, { decimals: 3 })}%</strong> · {t('threshold', 'umbral')} <strong>{formatNumber(sel.gamma / sel.beta * 100, lang, { decimals: 2 })}%</strong></p>
-    <p className="caos-plot-note">{t('Move over the trajectory or use the arrow keys. Infection growth stops where S/N crosses γ/β.', 'Desplace el puntero por la trayectoria o use las flechas. El crecimiento infeccioso se detiene cuando S/N cruza γ/β.')}</p>
+    <p className="caos-plot-note">{t('Move over the trajectory or use the arrow keys.', 'Desplace el puntero por la trayectoria o use las flechas.')} {pick(phaseNarrative(sel).summary, lang)}</p>
   </PlotCard>;
 }
 
