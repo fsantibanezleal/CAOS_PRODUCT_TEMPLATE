@@ -39,7 +39,7 @@ function fixture(t) {
   put(join(api, 'index.cjs'), 'throw new Error("producer imported before preparation");');
   manifest(redoc, '@redocly/openapi-core', '1.34.22');
   put(utils, original);
-  manifest(minimatch, 'minimatch', '11.0.1');
+  manifest(minimatch, 'minimatch', '11.0.10');
   put(join(minimatch, 'index.cjs'), 'exports.minimatch = () => true;');
   return { base, frontend, modules, api, redoc, minimatch, utils, put, manifest, links };
 }
@@ -66,8 +66,8 @@ test('adversarial: already adapted bytes are accepted without a write', (t) => {
   assert.equal(statSync(f.utils).mtimeMs, before);
 });
 
-for (const [key, name, version] of [['api', 'openapi-typescript', '7.13.1'], ['redoc', '@redocly/openapi-core', '2.7.0'], ['minimatch', 'minimatch', '11.0.0']]) {
-  test(`adversarial: unsupported ${name} version fails before vendor mutation`, (t) => {
+for (const [key, name, version] of [['api', 'openapi-typescript', '7.13.1'], ['redoc', '@redocly/openapi-core', '2.7.0'], ['minimatch', 'minimatch', '11.0.0'], ['minimatch', 'minimatch', '11.0.1']]) {
+  test(`adversarial: unsupported ${name}@${version} fails before vendor mutation`, (t) => {
     const f = fixture(t);
     f.manifest(f[key], name, version);
     assert.throws(() => prepareCodegenCompatibility(f.frontend), /Unsupported .* version/);
