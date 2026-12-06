@@ -68,7 +68,7 @@ test('adversarial: already adapted bytes are accepted without a write', (t) => {
 });
 
 for (const [key, name, version] of [['api', 'openapi-typescript', '7.13.1'], ['redoc', '@redocly/openapi-core', '2.7.0'], ['minimatch', 'minimatch', '11.0.0'], ['minimatch', 'minimatch', '11.0.1']]) {
-  test(`adversarial: unsupported ${name} version fails before vendor mutation`, (t) => {
+  test(`adversarial: unsupported ${name}@${version} fails before vendor mutation`, (t) => {
     const f = fixture(t);
     f.manifest(f[key], name, version);
     assert.throws(() => prepareCodegenCompatibility(f.frontend), /Unsupported .* version/);
