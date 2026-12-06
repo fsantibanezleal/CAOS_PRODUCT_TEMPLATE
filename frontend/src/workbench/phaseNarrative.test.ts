@@ -18,8 +18,11 @@ describe('finite-trajectory phase descriptions', () => {
     expect(phaseNarrative(selection({ beta: .1 })).kind).toBe('declining');
     expect(phaseNarrative(selection({}, .9)).kind).toBe('declining');
   });
-  it('does not claim an observed turn when the chosen horizon ends during growth', () => {
-    expect(phaseNarrative(selection({ days: 1 })).kind).toBe('growing');
+  it('adversarial: the same R0 does not imply an observed turn before the horizon', () => {
+    const short = selection({ days: 1 }), complete = selection();
+    expect(short.beta / short.gamma).toBe(complete.beta / complete.gamma);
+    expect(phaseNarrative(short).kind).toBe('growing');
+    expect(phaseNarrative(complete).kind).toBe('turning');
   });
   it('identifies an observed interior maximum without asserting an exact continuous time', () => {
     expect(phaseNarrative(selection()).kind).toBe('turning');
