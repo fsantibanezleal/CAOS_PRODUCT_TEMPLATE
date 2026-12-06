@@ -17,7 +17,7 @@ def identity(tmp_path, monkeypatch):
     spec.loader.exec_module(inst)
     root = tmp_path / "fresh product"
     files = {
-        ".template-source": "sentinel\n", "VERSION": "0.15.018\n",
+        ".template-source": "sentinel\n", "VERSION": (ROOT / "VERSION").read_text(encoding="utf-8"),
         "frontend/package.json": '{"name":"template-frontend","version":"0.1.0"}',
         "scripts/local/workflow.json": '{}',
         "frontend/public/CNAME": "template.example.org\n",
