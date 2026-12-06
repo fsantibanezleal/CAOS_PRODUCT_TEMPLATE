@@ -68,7 +68,9 @@ def test_adversarial_domain_refusal_preserves_every_identity_file(identity, monk
 
 
 @pytest.mark.parametrize("deploy", ["pages", "vps"])
-@pytest.mark.parametrize("domain", ["product.example.org", "xn--bcher-kva.example.org"])
+@pytest.mark.parametrize("domain", ["product.example.org", "xn--bcher-kva.example.org",
+                                    ".".join(["a" * 63, "b" * 63, "c" * 63, "d" * 60]),
+                                    ".".join(["a" * 63, "b" * 63, "c" * 63, "d" * 61])])
 def test_adversarial_explicit_domain_replaces_or_removes_inherited_cname(identity, monkeypatch, deploy, domain):
     inst, root = identity
     monkeypatch.setattr(sys, "argv", argv(deploy, domain))
@@ -81,7 +83,9 @@ def test_adversarial_explicit_domain_replaces_or_removes_inherited_cname(identit
     else:
         assert not cname.exists()
         assert not (root / ".github/workflows/deploy-pages.yml").exists()
-        assert domain in (root / ("deploy/" + domain + ".nginx")).read_text()
+        sites = list((root / "deploy").glob("site-*.nginx"))
+        assert len(sites) == 1 and len(sites[0].name) <= 255
+        assert domain in sites[0].read_text()
     text = (root / "README.md").read_text(encoding="utf-8")
     assert "https://" + domain in text
     assert "site-live" not in text and "active: deployed" not in text

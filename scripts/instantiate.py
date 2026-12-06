@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import importlib.util
 import json
 import re
@@ -366,7 +367,11 @@ def main() -> int:
         remove("frontend/public/CNAME")
         remove(".github/workflows/deploy-pages.yml")
         remove("deploy/pages.md")
-        for src, dst in (("deploy/fasl-slug.service", f"deploy/fasl-{a.slug}.service"), ("deploy/domain.nginx", f"deploy/{a.domain}.nginx")):
+        # DNS permits 253-byte names; adding a suffix can exceed a filesystem's
+        # 255-byte component limit. Keep the full hostname in the configuration.
+        site_name = "site-" + hashlib.sha256(a.domain.encode("ascii")).hexdigest() + ".nginx"
+        for src, dst in (("deploy/fasl-slug.service", f"deploy/fasl-{a.slug}.service"),
+                         ("deploy/domain.nginx", "deploy/" + site_name)):
             text = (ROOT / src).read_text(encoding="utf-8").replace("<slug>", a.slug).replace("<domain>", a.domain)
             write(dst, text)
             remove(src)
