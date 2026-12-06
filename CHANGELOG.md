@@ -2,12 +2,23 @@
 
 All notable changes to this template. Versions are X.XX.XXX; VERSION is the single source; every release is tagged.
 
-## Unreleased
+## [0.15.018] - 2026-12-06
 
 ### Fixed
 
-- Accept patched minimatch 11.0.10 for contract generation while retaining exact Redocly source hashes and refusing the superseded vulnerable dependency.
-- Derive technology-matrix adversaries from the installed manifest and lock so dependency upgrades keep testing real disagreements, incompatible ranges and unresolved SDD versions.
+- Retain exact Redocly source-byte protections with patched minimatch11.0.10, and derive dependency adversaries from the actual installed manifest/lock (issue184).
+- Require coverage of the exact union of explicitly declared contract catalogs, rejecting repeated IDs, escaping schemas and split or repeated inventory tables with or without GFM outer pipes (issue194).
+- Treat explicit raw numerical buffer formats as binary even when their bytes decode as UTF-8, while preserving corrupted-text and decoded-notebook control refusals (issue195).
+- Validate all declared index, manifest and artifact paths and their physical source/destination containment before removing or copying the public data overlay (issue188). Invalid declarations preserve the previous overlay and never invoke the product hook. Portable Unicode aliases, reserved Windows names, file/parent collisions, escaping links and overlapping provider/output roots refuse. Valid partial bakes, refused cases, variant artifacts and exact repeats retain their interfaces; admitted in-root links copy regular file bytes. This preflight does not claim transaction protection against concurrent filesystem mutation or executable hook behavior.
+- Test malformed executive illustrations at the product's actually declared filename, including an alternate name; keep the template example's authorship/source-count assertions in template-only tests (issue183). Production executive schema/guard requirements are unchanged.
+- Update the scoped contract-generator minimatch override to11.0.10 with the strict adapter and the declarative router to8.5.3. Match the Node22.x support floor to22.22.0 while preserving24.x and>=26 lanes (issue192). Vendor byte protections, shell0.26.4 and scientific inputs/models remain unchanged.
+
+### Adoption
+
+- Adopt the notebook-depth and content guards with their regressions. Products with additional authoritative catalogs declare `contract_catalogs` including the default catalog and provide one canonical contract inventory per additional catalog; all IDs must have bilingual teaching coverage. Existing single-catalog consumers remain strict.
+- Adopt both shared copier scripts, the new verbatim copy-boundary frontend test and portable executive guard tests together. Template-only example tests stay in the template. Run actual consumer artifact, partial/refusal/variant, copied-byte, executive and browser gates. A product hook cannot substitute for the pre-copy boundary.
+- Adopt the manifest/lock, strict codegen adapter/tests, bootstrap/runtime support documentation and actual SDD versions together. Run a clean install, contract generation/currency controls, unit/build checks and the complete installed-shell browser gate on each consumer.
+- Continue pinning shared shell0.26.4 exactly. No shell capability or product scientific method changes in this patch.
 
 ## [0.15.017] - 2026-11-30
 

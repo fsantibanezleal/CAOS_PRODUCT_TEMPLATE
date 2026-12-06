@@ -1,2 +1,0 @@
-- Keep template-specific executive authorship assertions under tests/template so consumers retain their own valid source counts.
-- Plant malformed SVGs at the declared proposal illustration path and exercise a different filename through the real guard.
