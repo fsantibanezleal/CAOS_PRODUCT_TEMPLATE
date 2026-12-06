@@ -2,6 +2,18 @@
 
 All notable changes to this template. Versions are X.XX.XXX; VERSION is the single source; every release is tagged.
 
+## [0.15.018] - 2026-12-06
+
+### Fixed
+
+- Validate all declared index, manifest and artifact paths and their physical source/destination containment before removing or copying the public data overlay (issue188). Invalid declarations preserve the previous overlay and never invoke the product hook. Portable Unicode aliases, reserved Windows names, file/parent collisions, escaping links and overlapping provider/output roots refuse. Valid partial bakes, refused cases, variant artifacts and exact repeats retain their interfaces; admitted in-root links copy regular file bytes. This preflight does not claim transaction protection against concurrent filesystem mutation or executable hook behavior.
+- Test malformed executive illustrations at the product's actually declared filename, including an alternate name; keep the template example's authorship/source-count assertions in template-only tests (issue183). Production executive schema/guard requirements are unchanged.
+
+### Adoption
+
+- Adopt both shared copier scripts, the new verbatim copy-boundary frontend test and portable executive guard tests together. Template-only example tests stay in the template. Run actual consumer artifact, partial/refusal/variant, copied-byte, executive and browser gates. A product hook cannot substitute for the pre-copy boundary.
+- Continue pinning shared shell0.26.4 exactly. No shell capability or product scientific method changes in this patch.
+
 ## [0.15.017] - 2026-11-30
 
 ### Changed
