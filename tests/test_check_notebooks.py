@@ -1000,6 +1000,8 @@ def test_the_bar_file_holds_the_conventions_floors() -> None:
     assert (f["long_sentence_chars"], f["logic_lines_max"], f["line_chars_max"]) == (50, 30, 120)
     assert {"numpy", "pandas", "matplotlib", "seaborn", "plotly", "IPython", "PIL"} <= set(BAR["tooling"])
     assert len(BAR["filler"]) >= 6 and all(isinstance(s, str) and s for s in BAR["filler"])
+    assert {"PLACEHOLDER", "TODO", "TBD", "FIXME"} <= set(BAR["placeholder"]["tokens"])
+    assert {"lorem ipsum", "por completar"} <= set(BAR["placeholder"]["phrases"])
 
 
 def test_the_thresholds_are_read_from_the_file_and_not_written_in_the_script(bar_root: Path) -> None:
@@ -1177,6 +1179,29 @@ def test_nb055_generic_filler_sentences(bar_root: Path, sentence: str) -> None:
     assert bar_of(bar_root, doc) == []
     doc["cells"][1]["source"] += f"\n\n{sentence}."
     only(bar_of(bar_root, doc), "generic filler sentence")
+
+
+@pytest.mark.parametrize("lang,plant", [("en", "PLACEHOLDER"), ("en", "TODO: explain the units."), ("en", "Lorem ipsum dolor sit amet."),
+                                         ("es", "TBD"), ("es", "Sección por completar."), ("en", "FIXME")])
+def test_nb094_a_markdown_placeholder(bar_root: Path, lang: str, plant: str) -> None:
+    doc = bar_doc(lang, 2)
+    assert not any("placeholder" in f for f in bar_of(bar_root, doc, lang))
+    doc["cells"].insert(3, {"cell_type": "markdown", "metadata": {}, "source": plant})
+    assert any("markdown cell 4 holds the placeholder" in f for f in bar_of(bar_root, doc, lang))
+
+
+@pytest.mark.parametrize("code,needle", [("# TODO plot the spread\nx = run(1)\nprint(x)", "in a comment"),
+                                         ("def step():\n    raise NotImplementedError", "raises NotImplementedError")])
+def test_nb094_a_code_placeholder(bar_root: Path, code: str, needle: str) -> None:
+    only([f for f in bar_of(bar_root, bar_doc("en", 2, extra_code=(code,))) if "placeholder" in f or "NotImplemented" in f], needle)
+
+
+@pytest.mark.parametrize("text", ["Con todo el arreglo, la dispersión baja.", "Todo método tiene un costo.", "The TODOS list of the lab.",
+                                  "MTBD and MTBDX are longer words"])
+def test_nb094_the_spanish_word_todo_and_longer_words_are_not_markers(bar_root: Path, text: str) -> None:
+    doc = bar_doc("es", 2)
+    doc["cells"][1]["source"] += f"\n\n{text}"
+    assert not any("placeholder" in f for f in bar_of(bar_root, doc, "es")), text
 
 
 def test_nb056_two_statements_on_one_line(bar_root: Path) -> None:

@@ -6,6 +6,7 @@ All notable changes to this template. Versions are X.XX.XXX; VERSION is the sing
 
 ### Fixed
 
+- The notebook bar refuses a placeholder (NB-094): a marker token of `scripts/notebook_bar.json` (`placeholder.tokens`: PLACEHOLDER, TODO, TBD, FIXME, whole word and upper case, so the Spanish word "todo" is not one) in a markdown cell or a code comment, a placeholder phrase (`placeholder.phrases`, English and Spanish, any case) in a markdown cell, or a code cell that raises `NotImplementedError`. A markdown cell whose whole text was `PLACEHOLDER` passed every floor of a notebook that met them (CEFOP_DinHot 0.02.005 report review, finding F-N1). Measured on 758 notebooks of 21 product checkouts on 2026-12-07: none is flagged, so adopting it breaks no product. Tests `tests/test_check_notebooks.py::test_nb094_*`, adversarial `tests/adversarial/test_notebook_bar_refuted.py::test_adversarial_a_cell_that_only_says_placeholder_fails_the_bar`.
 - Retain exact Redocly source-byte protections with patched minimatch11.0.10, and derive dependency adversaries from the actual installed manifest/lock (issue184).
 - Require coverage of the exact union of explicitly declared contract catalogs, rejecting repeated IDs, escaping schemas and split or repeated inventory tables with or without GFM outer pipes (issue194).
 - Treat explicit raw numerical buffer formats as binary even when their bytes decode as UTF-8, while preserving corrupted-text and decoded-notebook control refusals (issue195).
