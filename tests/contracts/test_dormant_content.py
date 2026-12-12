@@ -541,3 +541,492 @@ def test_adversarial_fdopen_primary_and_secondary_cleanup_are_retained(tree, mak
     finally:
         for descriptor in owned:
             original_close(descriptor)
+
+
+class AuthoredContentContract:
+    """Explicit foreign/plural structural fixture; never scientific evidence."""
+
+    def __init__(self, bindings, limits=None):
+        from app.services.contracts import ContentLimits
+        self.schemas = bindings
+        self.limits = ContentLimits() if limits is None else limits
+
+    def cases(self, index):
+        from app.services.contracts import CasePointer
+        return tuple(CasePointer(row["key"], row["document"]) for row in index["entries"])
+
+    def artifacts(self, manifest):
+        from app.services.contracts import ArtifactPointer
+        return tuple(ArtifactPointer(row["path"], declared_bytes=int(row["bytes"]), sha256=row["sha256"])
+                     for row in manifest["artifacts"])
+
+    def validate_index(self, index):
+        from app.services.contracts import require
+        require(index["count"] == len(index["entries"]))
+        require(index["selected"] in {row["key"] for row in index["entries"]})
+
+    def validate_manifest(self, index, pointer, manifest):
+        from app.services.contracts import require
+        require(manifest["id"] == pointer.case_id)
+        for row in manifest["artifacts"]:
+            require(row["lane"] == row["gate"]["lane"])
+
+    def validate_artifact(self, pointer, manifest, artifact):
+        from app.services.contracts import require
+        require(artifact["id"] == manifest["id"])
+
+    def validate_readiness(self, readiness):
+        from app.services.contracts import require
+        require(bool(readiness["reason"]))
+
+
+def authored_tree(tmp_path: Path):
+    import hashlib
+    from app.services.contracts import SchemaBinding
+
+    root, schema_root = tmp_path / "authored-data", tmp_path / "authored-schemas"
+    (root / "manifests").mkdir(parents=True)
+    (root / "payloads").mkdir()
+    schema_root.mkdir()
+    entry = {"type": "object", "additionalProperties": False, "required": ["key", "document"],
+             "properties": {"key": {"type": "string"}, "document": {"type": "string"}}}
+    declaration = {"type": "object", "additionalProperties": False,
+                   "required": ["path", "bytes", "sha256", "lane", "gate"], "properties": {
+                       "path": {"type": "string"}, "bytes": {"type": "integer", "minimum": 1},
+                       "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}, "lane": {"type": "string"},
+                       "gate": {"type": "object", "additionalProperties": False, "required": ["lane"],
+                                "properties": {"lane": {"type": "string"}}},
+                   }}
+    documents = {
+        "index": {"type": "object", "additionalProperties": False, "required": ["count", "selected", "entries"],
+                  "$defs": {"entry": entry}, "properties": {"count": {"type": "integer"},
+                  "selected": {"type": "string"}, "entries": {"type": "array", "minItems": 1,
+                  "items": {"$ref": "#/$defs/entry"}}}},
+        "manifest": {"type": "object", "additionalProperties": False, "required": ["id", "artifacts"],
+                     "$defs": {"declaration": declaration}, "properties": {"id": {"type": "string"},
+                     "artifacts": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/declaration"}}}},
+        "artifact": {"type": "object", "additionalProperties": False, "required": ["id", "value"],
+                     "properties": {"id": {"type": "string"}, "value": {"type": "number"}}},
+        "readiness": {"type": "object", "additionalProperties": False, "required": ["state", "reason"],
+                      "properties": {"state": {"enum": ["partial", "provider", "stale", "training", "missing", "available"]},
+                                     "reason": {"type": "string"}}},
+    }
+    bindings = {}
+    for role, schema in documents.items():
+        schema["$id"] = "https://authored.invalid/" + role
+        path = schema_root / (role + ".schema.json")
+        write_json(path, schema)
+        bindings[role] = SchemaBinding(path, "Foreign" + role.title())
+    artifacts = []
+    for name, value in (("a", 1.25), ("b", 2.5)):
+        path = root / "payloads" / (name + ".json")
+        write_json(path, {"id": "LOT_A", "value": value})
+        raw = path.read_bytes()
+        artifacts.append({"path": "payloads/" + name + ".json", "bytes": len(raw),
+                          "sha256": hashlib.sha256(raw).hexdigest(), "lane": "authored",
+                          "gate": {"lane": "authored"}})
+    write_json(root / "manifests/index.json", {"count": 1, "selected": "LOT_A",
+               "entries": [{"key": "LOT_A", "document": "manifests/LOT_A.json"}]})
+    write_json(root / "manifests/LOT_A.json", {"id": "LOT_A", "artifacts": artifacts})
+    write_json(root / "readiness.json", {"state": "partial", "reason": "Authored structural fixture only."})
+    return root, AuthoredContentContract(bindings)
+
+
+def explicit_client(root, contract):
+    from app.config import Settings
+    return TestClient(create_app(settings=Settings(data_dir=str(root)), contract=contract), raise_server_exceptions=False)
+
+
+def test_adversarial_single_and_plural_adapters(tmp_path):
+    root, contract = authored_tree(tmp_path)
+    with explicit_client(root, contract) as client:
+        index = client.get("/api/cases")
+        assert index.status_code == 200 and index.json()["selected"] == "LOT_A"
+        manifest_path = root / "manifests/LOT_A.json"
+        manifest = read_json(manifest_path)
+        response = client.get("/api/cases/LOT_A/manifest")
+        assert response.status_code == 200 and response.json() == manifest
+        for row in manifest["artifacts"]:
+            response = client.get("/api/artifacts/" + row["path"])
+            assert response.status_code == 200 and response.content == (root / row["path"]).read_bytes()
+        manifest["artifact"] = manifest["artifacts"][0]
+        write_json(manifest_path, manifest)
+        assert_unavailable(client.get("/api/cases/LOT_A/manifest"))
+        del manifest["artifact"]
+        manifest["artifacts"][1]["gate"]["lane"] = "different"
+        write_json(manifest_path, manifest)
+        assert_unavailable(client.get("/api/cases/LOT_A/manifest"))
+
+
+def test_adversarial_raw_sha_and_size_precede_parsing(tmp_path):
+    from app.services.contracts import Unavailable
+    root, contract = authored_tree(tmp_path)
+    manifest_path = root / "manifests/LOT_A.json"
+    manifest = read_json(manifest_path)
+    path = root / manifest["artifacts"][0]["path"]
+    with explicit_client(root, contract) as client:
+        original = path.read_bytes()
+        path.write_bytes(b"{" + b" " * (len(original) - 1))  # right size, wrong digest and JSON
+        with pytest.raises(Unavailable) as failure:
+            client.app.state.content_store.artifact("payloads/a.json")
+        assert failure.value.code == "integrity"
+        path.write_bytes(original)
+        manifest["artifacts"][0]["bytes"] += 1
+        write_json(manifest_path, manifest)
+        assert_unavailable(client.get("/api/artifacts/payloads/a.json"))
+
+
+def test_adversarial_index_and_document_identity(tmp_path):
+    from copy import deepcopy
+    root, contract = authored_tree(tmp_path)
+    index_path = root / "manifests/index.json"
+    index = read_json(index_path)
+    with explicit_client(root, contract) as client:
+        duplicate = deepcopy(index)
+        duplicate["entries"].append(deepcopy(duplicate["entries"][0]))
+        duplicate["count"] = 2
+        write_json(index_path, duplicate)
+        assert_unavailable(client.get("/api/cases"))
+        write_json(index_path, index)
+        path = root / "manifests/LOT_A.json"
+        manifest = read_json(path)
+        manifest["artifacts"][1] = deepcopy(manifest["artifacts"][0])
+        write_json(path, manifest)
+        assert_unavailable(client.get("/api/artifacts/payloads/a.json"))
+
+
+@pytest.mark.parametrize("bound", ["inventory", "declarations", "artifact"])
+def test_adversarial_read_and_inventory_bounds(tmp_path, bound):
+    from app.services.contracts import ContentLimits
+    root, contract = authored_tree(tmp_path)
+    if bound == "inventory":
+        limits = ContentLimits(inventory_bytes=(root / "manifests/LOT_A.json").stat().st_size - 1)
+    elif bound == "declarations":
+        limits = ContentLimits(declarations=1)
+    else:
+        limits = ContentLimits(artifact_bytes=(root / "payloads/a.json").stat().st_size - 1)
+    contract.limits = limits
+    with explicit_client(root, contract) as client:
+        assert_unavailable(client.get("/api/artifacts/payloads/a.json"))
+
+
+def test_adversarial_actual_read_port_is_bounded(tree, make_client, monkeypatch):
+    from app.services import content
+    client = make_client(tree)
+    original = content.os.fdopen
+    reads = []
+
+    class ObservedStream:
+        def __init__(self, wrapped):
+            self.wrapped = wrapped
+
+        def fileno(self):
+            return self.wrapped.fileno()
+
+        def read(self, bound):
+            reads.append(bound)
+            return self.wrapped.read(bound)
+
+        def close(self):
+            self.wrapped.close()
+
+    monkeypatch.setattr(content.os, "fdopen", lambda *a, **kw: ObservedStream(original(*a, **kw)))
+    assert client.get("/api/cases").status_code == 200
+    assert reads == [client.app.state.content_store.limits.index_bytes + 1]
+
+
+def test_adversarial_actual_validation_and_programmer_error_envelopes(tree, make_client):
+    from app.routers.content import get_store
+    client = make_client(tree)
+    app = client.app
+
+    def with_integer(probe: int):
+        return app.state.content_store
+
+    app.dependency_overrides[get_store] = with_integer
+    response = client.get("/api/cases?probe=bad")
+    assert response.status_code == 422 and response.json() == {"detail": "invalid request"}
+    assert client.get("/api/cases?probe=1").status_code == 200
+
+    def programmer_failure():
+        raise RuntimeError("authored private failure " + str(tree))
+
+    app.dependency_overrides[get_store] = programmer_failure
+    response = client.get("/api/cases")
+    assert response.status_code == 500 and response.json() == {"detail": "internal server error"}
+    assert str(tree) not in response.text
+
+
+def test_adversarial_scientific_states_are_not_promoted(tmp_path):
+    root, contract = authored_tree(tmp_path)
+    path = root / "readiness.json"
+    with explicit_client(root, contract) as client:
+        for state in ("partial", "provider", "stale", "training", "missing"):
+            write_json(path, {"state": state, "reason": "Authored state, not scientific acceptance."})
+            original = path.read_bytes()
+            assert client.get("/health").status_code == 200
+            response = client.get("/api/readiness")
+            assert response.status_code == 200 and response.content == original
+            assert path.read_bytes() == original
+
+
+def mounted_operations(app):
+    from fastapi.routing import iter_route_contexts
+    return {(row.path_format, method) for row in iter_route_contexts(app.routes)
+            for method in (row.methods or ())}
+
+
+def assert_runtime_routes_match(app, document):
+    expected = {(path, method.upper()) for path, operations in document["paths"].items() for method in operations}
+    assert mounted_operations(app) == expected
+    app.openapi_schema = None
+    actual = app.openapi()
+    assert {(p, m.upper()) for p, ops in actual["paths"].items() for m in ops} == expected
+    for path, operations in document["paths"].items():
+        assert actual["paths"][path]["get"]["operationId"] == operations["get"]["operationId"]
+
+
+def metadata_validator(document, component):
+    """Consume only actual embedded resources; any retrieval is forbidden."""
+    from referencing import Registry, Resource
+    from referencing.exceptions import NoSuchResource
+    from referencing.jsonschema import DRAFT202012
+
+    def deny_retrieval(uri):
+        raise NoSuchResource(ref=uri)
+
+    schemas = document["components"]["schemas"]
+    resources = [(schema["$id"], Resource.from_contents(schema, default_specification=DRAFT202012))
+                 for schema in schemas.values() if "$id" in schema]
+    registry = Registry(retrieve=deny_retrieval).with_resources(resources).crawl()
+    return Draft202012Validator({"$ref": schemas[component]["$id"]}, registry=registry)
+
+
+def test_adversarial_openapi_route_and_response_parity(tree, make_client):
+    from copy import deepcopy
+    client = make_client(tree)
+    document = read_json(ROOT / "docs/contracts/api.openapi.json")
+    assert_runtime_routes_match(client.app, document)
+    actual = client.app.openapi()
+    for path, operations in actual["paths"].items():
+        statuses = set(operations["get"]["responses"])
+        assert {"200", "405", "422", "default"} <= statuses, path
+        if path.startswith("/api/"):
+            assert {"404", "503"} <= statuses
+    index = client.get("/api/cases").json()
+    validator = metadata_validator(actual, "CaseIndex")
+    assert list(validator.iter_errors(index)) == []
+    malformed = deepcopy(index)
+    malformed["unexpected"] = True
+    assert list(validator.iter_errors(malformed))
+    changed = deepcopy(document)
+    changed["paths"]["/api/cases"]["get"]["operationId"] = "wrong"
+    with pytest.raises(AssertionError):
+        assert_runtime_routes_match(client.app, changed)
+    del changed["paths"]["/api/cases"]
+    with pytest.raises(AssertionError):
+        assert_runtime_routes_match(client.app, changed)
+    client.app.add_api_route("/api/authored-extra", lambda: {"authored": True}, methods=["GET"])
+    with pytest.raises(AssertionError):
+        assert_runtime_routes_match(client.app, document)
+
+
+def test_adversarial_foreign_contract_adapter_and_metadata(tmp_path):
+    root, contract = authored_tree(tmp_path)
+    with explicit_client(root, contract) as client:
+        assert client.get("/api/cases").json() == read_json(root / "manifests/index.json")
+        actual = client.app.openapi()
+        assert "ForeignIndex" in actual["components"]["schemas"]
+        assert "CaseIndex" not in actual["components"]["schemas"]
+        validator = metadata_validator(actual, "ForeignManifest")
+        value = client.get("/api/cases/LOT_A/manifest").json()
+        assert list(validator.iter_errors(value)) == []
+        value["artifacts"][0]["bytes"] = False
+        assert list(validator.iter_errors(value))
+
+
+def test_schema_metadata_preserves_literal_ref_and_id_data(tmp_path):
+    schema = {"type": "object", "properties": {"payload": {"const": {"$id": "literal", "$ref": "literal"}}}}
+    registry = foundation_registry(tmp_path, schema)
+    result = registry.openapi_components()["AuthoredFixture"]
+    assert result["properties"]["payload"]["const"] == {"$id": "literal", "$ref": "literal"}
+
+
+def test_adversarial_noncallable_adapter_refuses_construction(tmp_path):
+    from app.services.contracts import ConfigurationError
+    root, contract = authored_tree(tmp_path)
+    contract.validate_index = 42
+    with pytest.raises(ConfigurationError):
+        explicit_client(root, contract)
+
+
+def test_adversarial_aggregate_inventory_and_case_count_are_independent(tmp_path):
+    import hashlib
+    from app.services.contracts import ContentLimits
+    root, contract = authored_tree(tmp_path)
+    index_path = root / "manifests/index.json"
+    index = read_json(index_path)
+    index["entries"].append({"key": "LOT_B", "document": "manifests/LOT_B.json"})
+    index["count"] = 2
+    write_json(index_path, index)
+    artifact = root / "payloads/c.json"
+    write_json(artifact, {"id": "LOT_B", "value": 4.5})
+    raw = artifact.read_bytes()
+    write_json(root / "manifests/LOT_B.json", {"id": "LOT_B", "artifacts": [{
+        "path": "payloads/c.json", "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+        "lane": "authored", "gate": {"lane": "authored"},
+    }]})
+    with explicit_client(root, contract) as client:
+        assert client.get("/api/artifacts/payloads/a.json").status_code == 200
+    total = sum((root / row["document"]).stat().st_size for row in index["entries"])
+    assert all((root / row["document"]).stat().st_size < total - 1 for row in index["entries"])
+    contract.limits = ContentLimits(inventory_bytes=total - 1)
+    with explicit_client(root, contract) as client:
+        assert client.get("/api/cases").status_code == 200
+        assert_unavailable(client.get("/api/artifacts/payloads/a.json"))
+    contract.limits = ContentLimits(cases=1)
+    with explicit_client(root, contract) as client:
+        assert_unavailable(client.get("/api/cases"))
+
+
+def test_adversarial_dynamic_schema_metadata_matches_runtime_refusal(tmp_path):
+    import hashlib
+    from app.services.contracts import SchemaBinding, Unavailable
+    root, contract = authored_tree(tmp_path)
+    directory = contract.schemas["artifact"].path.parent
+    tree_path = directory / "tree.schema.json"
+    write_json(tree_path, {"$id": "https://authored.invalid/tree", "$dynamicAnchor": "node", "type": "object",
+               "properties": {"id": {"type": "string"}, "value": {"type": "number"},
+                              "children": {"type": "array", "items": {"$dynamicRef": "#node"}}},
+               "required": ["id", "value"]})
+    write_json(contract.schemas["artifact"].path, {"$id": "https://authored.invalid/strict-tree",
+               "$dynamicAnchor": "node", "$ref": "https://authored.invalid/tree", "unevaluatedProperties": False})
+    contract.schemas["tree"] = SchemaBinding(tree_path, "AuthoredTree")
+    with explicit_client(root, contract) as client:
+        assert client.get("/api/artifacts/payloads/a.json").status_code == 200
+        document = client.app.openapi()
+        validator = metadata_validator(document, "ForeignArtifact")
+        good = read_json(root / "payloads/a.json")
+        assert list(validator.iter_errors(good)) == []
+        good["children"] = [{"id": "LOT_A", "value": 5, "unexpected": True}]
+        path = root / "payloads/a.json"
+        write_json(path, good)
+        manifest_path = root / "manifests/LOT_A.json"
+        manifest = read_json(manifest_path)
+        manifest["artifacts"][0].update(bytes=path.stat().st_size, sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+        write_json(manifest_path, manifest)
+        with pytest.raises(Unavailable) as failure:
+            client.app.state.content_store.artifact("payloads/a.json")
+        assert failure.value.code == "schema"
+        assert list(validator.iter_errors(good)), "metadata must retain recursive dynamic-anchor refusal"
+
+
+def test_adversarial_read_failure_retains_secondary_stream_cleanup(tree, make_client, monkeypatch):
+    from app.services import content
+    from app.services.contracts import Unavailable
+    store = make_client(tree).app.state.content_store
+    original = content.os.fdopen
+    primary, secondary = OSError("authored read failure"), OSError("authored stream close failure")
+    owned = []
+
+    class FailedStream:
+        def __init__(self, wrapped):
+            self.wrapped = wrapped
+            self.descriptor = wrapped.fileno()
+            owned.append(self)
+
+        def fileno(self):
+            return self.descriptor
+
+        def read(self, _bound):
+            raise primary
+
+        def close(self):
+            raise secondary
+
+    monkeypatch.setattr(content.os, "fdopen", lambda *a, **kw: FailedStream(original(*a, **kw)))
+    try:
+        with pytest.raises(Unavailable) as failure:
+            store.index()
+        assert failure.value.__cause__ is primary
+        assert failure.value.cleanup_errors == (secondary,)
+        assert failure.value.cleanup_descriptor == owned[0].descriptor
+    finally:
+        for stream in owned:
+            stream.wrapped.close()
+
+
+def test_identity_and_gzip_both_preserve_original_readiness_bytes(tree, make_client):
+    original = (tree / "readiness.json").read_bytes()
+    assert len(original) > 1024, "the actual provider covers the compression boundary"
+    client = make_client(tree)
+    plain = client.get("/api/readiness", headers={"Accept-Encoding": "identity"})
+    compressed = client.get("/api/readiness", headers={"Accept-Encoding": "gzip"})
+    assert plain.status_code == compressed.status_code == 200
+    assert plain.content == compressed.content == original
+    assert "content-encoding" not in plain.headers
+    assert compressed.headers["content-encoding"] == "gzip"
+
+
+def test_adversarial_nested_resource_identity_collision_refuses_construction(tmp_path):
+    from app.services.contracts import ConfigurationError, Unavailable
+    schema = {"$id": "https://authored.invalid/parent", "$defs": {
+        "a": {"$id": "nested", "type": "integer"},
+        "b": {"$id": "nested", "type": "string"},
+    }, "$ref": "nested"}
+    with pytest.raises(ConfigurationError):
+        foundation_registry(tmp_path, schema)
+    schema["$defs"]["b"]["$id"] = "other"
+    registry = foundation_registry(tmp_path, schema)
+    registry.validate("artifact", 4)
+    with pytest.raises(Unavailable):
+        registry.validate("artifact", "wrong")
+    components = registry.openapi_components()
+    validator = metadata_validator({"components": {"schemas": components}}, "AuthoredFixture")
+    assert list(validator.iter_errors(4)) == []
+    assert list(validator.iter_errors("wrong"))
+
+
+def test_cross_resource_pointer_and_named_anchor_survive_metadata_export(tmp_path):
+    from app.services.contracts import SchemaBinding, SchemaRegistry, Unavailable
+    main_path, shared_path = tmp_path / "main.json", tmp_path / "shared.json"
+    write_json(shared_path, {"$id": "https://authored.invalid/shared", "$defs": {
+        "count": {"type": "integer", "minimum": 0}}})
+    write_json(main_path, {"$id": "https://authored.invalid/main", "type": "object",
+        "required": ["n", "child"], "properties": {
+            "n": {"$ref": "shared#/$defs/count"}, "child": {"$ref": "child#named"}},
+        "$defs": {"child": {"$id": "child", "$anchor": "named", "type": "object",
+            "required": ["count"], "properties": {"count": {"$ref": "shared#/$defs/count"}}}}})
+    bindings = dict.fromkeys(("index", "manifest", "artifact", "readiness"), SchemaBinding(main_path, "Main"))
+    bindings["shared"] = SchemaBinding(shared_path, "Shared")
+    registry = SchemaRegistry(bindings)
+    components = registry.openapi_components()
+    validator = metadata_validator({"components": {"schemas": components}}, "Main")
+    good = {"n": 1, "child": {"count": 2}}
+    registry.validate("artifact", good)
+    assert list(validator.iter_errors(good)) == []
+    for bad in ({"n": False, "child": {"count": 2}}, {"n": 1, "child": {"count": -1}}):
+        with pytest.raises(Unavailable):
+            registry.validate("artifact", bad)
+        assert list(validator.iter_errors(bad))
+    child = components["Main"]["$defs"]["child"]
+    assert child["$anchor"] == "named" and "/resource/" in child["$id"]
+    assert components["Main"]["properties"]["child"]["$ref"].endswith("#named")
+    assert child["properties"]["count"]["$ref"].endswith("#/$defs/count")
+
+
+def test_identical_schema_sources_under_different_roots_have_identical_metadata(tmp_path):
+    left_root, left_contract = authored_tree(tmp_path / "left")
+    right_root, right_contract = authored_tree(tmp_path / "right")
+    # Include a resource without an authored ID, so an internal file alias is
+    # genuinely present in runtime admission but must never enter metadata.
+    for contract in (left_contract, right_contract):
+        schema = read_json(contract.schemas["index"].path)
+        del schema["$id"]
+        write_json(contract.schemas["index"].path, schema)
+    with explicit_client(left_root, left_contract) as left, explicit_client(right_root, right_contract) as right:
+        assert left.get("/api/cases").status_code == right.get("/api/cases").status_code == 200
+        left_document, right_document = left.app.openapi(), right.app.openapi()
+        assert left_document == right_document
+        encoded = json.dumps(left_document)
+        assert str(tmp_path) not in encoded and "authored-schemas" not in encoded

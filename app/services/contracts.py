@@ -12,7 +12,7 @@ import re
 import stat
 from types import MappingProxyType
 from typing import Protocol, runtime_checkable
-from urllib.parse import urljoin
+from urllib.parse import quote, urldefrag, urljoin
 
 from jsonschema import Draft202012Validator, FormatChecker
 from jsonschema.validators import extend
@@ -297,8 +297,10 @@ class SchemaRegistry:
 
             for key, resource in self._resources.items():
                 verify_references(resource, self._uris[key])
+                identity = resource.id()
+                entry_uri = urljoin(self._uris[key], identity) if identity is not None else self._uris[key]
                 self._validators[key] = SafeValidator(
-                    {"$ref": self._uris[key]}, registry=registry, format_checker=FormatChecker(),
+                    {"$ref": entry_uri}, registry=registry, format_checker=FormatChecker(),
                 )
         except ConfigurationError:
             raise
@@ -316,47 +318,89 @@ class SchemaRegistry:
         return deepcopy(self._schemas[key])
 
     def openapi_components(self) -> dict:
-        """Inline bound schemas, preserving references without leaking paths."""
-        locations, schema_nodes = {}, set()
+        """Embed local resources without changing their reference semantics."""
+        locations, schema_nodes, resources = {}, {}, []
 
-        def locate(node, component, pointer):
-            if isinstance(node, (dict, list)) or isinstance(node, bool):
-                locations[id(node)] = component, pointer
+        def locate(node, pointer):
+            if isinstance(node, dict):
+                locations[id(node)] = pointer
             if isinstance(node, dict):
                 for key, child in node.items():
-                    locate(child, component, pointer + "/" + key.replace("~", "~0").replace("/", "~1"))
+                    locate(child, pointer + "/" + key.replace("~", "~0").replace("/", "~1"))
             elif isinstance(node, list):
                 for index, child in enumerate(node):
-                    locate(child, component, pointer + "/" + str(index))
+                    locate(child, pointer + "/" + str(index))
 
-        def mark(resource):
-            schema_nodes.add(id(resource.contents))
+        def mark(resource, base, scope, component, *, root=False):
+            original_base = base
+            identity = resource.id()
+            if identity is not None:
+                base = urljoin(base, identity)
+            if root or identity is not None:
+                pointer = locations[id(resource.contents)]
+                virtual = "https://contracts.invalid/runtime-schema/" + component
+                if not root:
+                    virtual += "/resource/" + quote(pointer, safe="")
+                aliases = {base, original_base} if root else {base}
+                scope = len(resources)
+                resources.append((virtual, aliases))
+            if isinstance(resource.contents, dict):
+                schema_nodes[id(resource.contents)] = base, scope, root or identity is not None
             for child in resource.subresources():
-                mark(child)
+                mark(child, base, scope, component)
 
-        for key, resource in self._resources.items():
-            locate(resource.contents, self.bindings[key].component, "")
-            mark(resource)
+        ordered = sorted(self._resources, key=lambda key: (self.bindings[key].component, key))
+        for key in ordered:
+            resource = self._resources[key]
+            locate(resource.contents, "")
+            mark(resource, self._uris[key], None, self.bindings[key].component, root=True)
 
-        def render(node, base):
+        # Identical registered aliases denote one resource, even when two roles
+        # embed it. Choose its public identity deterministically, never by path.
+        parents = list(range(len(resources)))
+
+        def representative(index):
+            while parents[index] != index:
+                parents[index] = parents[parents[index]]
+                index = parents[index]
+            return index
+
+        aliases = {}
+        for index, (_virtual, names) in enumerate(resources):
+            for name in names:
+                if name in aliases:
+                    parents[representative(index)] = representative(aliases[name])
+                aliases[name] = index
+        identities = {}
+        for index, (virtual, _names) in enumerate(resources):
+            group = representative(index)
+            identities[group] = min(virtual, identities.get(group, virtual))
+        virtual_by_scope = {index: identities[representative(index)] for index in range(len(resources))}
+        virtual_by_alias = {name: virtual_by_scope[index] for name, index in aliases.items()}
+
+        def render(node):
             if isinstance(node, list):
-                return [render(value, base) for value in node]
+                return [render(value) for value in node]
             if not isinstance(node, dict):
                 return node
-            is_schema = id(node) in schema_nodes
-            if is_schema and "$id" in node:
-                base = urljoin(base, node["$id"])
+            schema = schema_nodes.get(id(node))
             result = {}
+            if schema is not None:
+                base, scope, is_resource = schema
+                if is_resource:
+                    result["$id"] = virtual_by_scope[scope]
             for name, value in node.items():
-                if is_schema and name in ("$schema", "$id"):
+                if schema is not None and name == "$id":
                     continue
-                if is_schema and name in ("$ref", "$dynamicRef"):
-                    target = self._registry.resolver(base).lookup(value).contents
-                    component, pointer = locations[id(target)]
-                    result[name] = "#/components/schemas/" + component + pointer
+                if schema is not None and name in ("$ref", "$dynamicRef"):
+                    if value.startswith("#"):
+                        target, fragment = base, value[1:]
+                    else:
+                        target, fragment = urldefrag(urljoin(base, value))
+                    result[name] = virtual_by_alias[target] + ("#" + fragment if fragment else "")
                 else:
-                    result[name] = render(value, base)
+                    result[name] = render(value)
             return result
 
-        return {self.bindings[key].component: render(schema, self._uris[key])
+        return {self.bindings[key].component: render(schema)
                 for key, schema in self._schemas.items()}

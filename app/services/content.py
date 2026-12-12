@@ -57,7 +57,9 @@ def _cleanup_preserving_primary(action, descriptor: int, primary: BaseException)
 
 class ContentStore:
     def __init__(self, root: Path, contract: ContentContract) -> None:
-        if not isinstance(contract, ContentContract) or not isinstance(contract.limits, ContentLimits):
+        callbacks = ("cases", "artifacts", "validate_index", "validate_manifest", "validate_artifact", "validate_readiness")
+        if (not isinstance(contract, ContentContract) or not isinstance(contract.limits, ContentLimits)
+                or not all(callable(getattr(contract, name, None)) for name in callbacks)):
             raise ConfigurationError("A complete content-contract adapter is required")
         self.root = Path(root).absolute()
         self.contract = contract
