@@ -125,14 +125,10 @@ def _scalar(text: str) -> None:
 
 
 def validate_json_domain(value: object, *, depth: int = 128) -> None:
-    """Exact builtin JSON values, finite numbers and Unicode scalar strings."""
+    """Exact JSON values; traversal storage grows with depth, not width."""
     active: set[int] = set()
-    stack = [(value, 0, False)]
-    while stack:
-        node, level, leaving = stack.pop()
-        if leaving:
-            active.remove(id(node))
-            continue
+
+    def visit(node, level):
         if level > depth or type(node) not in (dict, list, str, int, float, bool, type(None)):
             raise Unavailable("json")
         if type(node) is str:
@@ -145,15 +141,20 @@ def validate_json_domain(value: object, *, depth: int = 128) -> None:
             if id(node) in active:
                 raise Unavailable("json")
             active.add(id(node))
-            stack.append((node, level, True))
-            if type(node) is dict:
-                for key, child in node.items():
-                    if type(key) is not str:
-                        raise Unavailable("json")
-                    _scalar(key)
-                    stack.append((child, level + 1, False))
-            else:
-                stack.extend((child, level + 1, False) for child in node)
+            try:
+                if type(node) is dict:
+                    for key, child in node.items():
+                        if type(key) is not str:
+                            raise Unavailable("json")
+                        _scalar(key)
+                        visit(child, level + 1)
+                else:
+                    for child in node:
+                        visit(child, level + 1)
+            finally:
+                active.remove(id(node))
+
+    visit(value, 0)
 
 
 def _integer(token: str) -> int:
@@ -219,8 +220,15 @@ class SchemaRegistry:
         self.bindings = MappingProxyType(dict(bindings))
         self._schemas = {}
         self._uris = {}
+        self._resources = {}
         resources = {}
         components = {}
+
+        def register(uri, resource):
+            if uri in resources and resources[uri].contents != resource.contents:
+                raise ConfigurationError("Conflicting schema identity")
+            resources[uri] = resource
+
         try:
             for key, binding in self.bindings.items():
                 if type(key) is not str or not isinstance(binding, SchemaBinding):
@@ -240,23 +248,39 @@ class SchemaRegistry:
                 folder = hashlib.sha256(str(path.parent).encode("utf-8")).hexdigest()
                 uri = "https://contracts.invalid/" + folder + "/" + path.name
                 resource = Resource.from_contents(schema, default_specification=DRAFT202012)
-                resources[uri] = resource
+                register(uri, resource)
                 if "$id" in schema:
-                    resources[urljoin(uri, schema["$id"])] = resource
+                    register(urljoin(uri, schema["$id"]), resource)
                 self._schemas[key], self._uris[key] = schema, uri
+                self._resources[key] = resource
+
+            def register_children(resource, base):
+                identity = resource.id()
+                base = urljoin(base, identity) if identity is not None else base
+                if identity is not None:
+                    register(base, resource)
+                for child in resource.subresources():
+                    register_children(child, base)
+
+            for key, resource in self._resources.items():
+                register_children(resource, self._uris[key])
             registry = Registry(retrieve=_deny_retrieval).with_resources(resources.items())
+            self._registry = registry
             self._validators = {}
-            for key, schema in self._schemas.items():
-                resolver = registry.resolver(self._uris[key])
-                stack = [schema]
-                while stack:
-                    node = stack.pop()
-                    if isinstance(node, dict):
-                        if "$ref" in node:
-                            resolver.lookup(node["$ref"])
-                        stack.extend(node.values())
-                    elif isinstance(node, list):
-                        stack.extend(node)
+
+            def verify_references(resource, base):
+                identity = resource.id()
+                base = urljoin(base, identity) if identity is not None else base
+                node = resource.contents
+                if isinstance(node, dict):
+                    for keyword in ("$ref", "$dynamicRef"):
+                        if keyword in node:
+                            registry.resolver(base).lookup(node[keyword])
+                for child in resource.subresources():
+                    verify_references(child, base)
+
+            for key, resource in self._resources.items():
+                verify_references(resource, self._uris[key])
                 self._validators[key] = SafeValidator(
                     {"$ref": self._uris[key]}, registry=registry, format_checker=FormatChecker(),
                 )
@@ -274,3 +298,49 @@ class SchemaRegistry:
 
     def schema(self, key: str) -> dict:
         return deepcopy(self._schemas[key])
+
+    def openapi_components(self) -> dict:
+        """Inline bound schemas, preserving references without leaking paths."""
+        locations, schema_nodes = {}, set()
+
+        def locate(node, component, pointer):
+            if isinstance(node, (dict, list)) or isinstance(node, bool):
+                locations[id(node)] = component, pointer
+            if isinstance(node, dict):
+                for key, child in node.items():
+                    locate(child, component, pointer + "/" + key.replace("~", "~0").replace("/", "~1"))
+            elif isinstance(node, list):
+                for index, child in enumerate(node):
+                    locate(child, component, pointer + "/" + str(index))
+
+        def mark(resource):
+            schema_nodes.add(id(resource.contents))
+            for child in resource.subresources():
+                mark(child)
+
+        for key, resource in self._resources.items():
+            locate(resource.contents, self.bindings[key].component, "")
+            mark(resource)
+
+        def render(node, base):
+            if isinstance(node, list):
+                return [render(value, base) for value in node]
+            if not isinstance(node, dict):
+                return node
+            is_schema = id(node) in schema_nodes
+            if is_schema and "$id" in node:
+                base = urljoin(base, node["$id"])
+            result = {}
+            for name, value in node.items():
+                if is_schema and name in ("$schema", "$id"):
+                    continue
+                if is_schema and name in ("$ref", "$dynamicRef"):
+                    target = self._registry.resolver(base).lookup(value).contents
+                    component, pointer = locations[id(target)]
+                    result[name] = "#/components/schemas/" + component + pointer
+                else:
+                    result[name] = render(value, base)
+            return result
+
+        return {self.bindings[key].component: render(schema, self._uris[key])
+                for key, schema in self._schemas.items()}

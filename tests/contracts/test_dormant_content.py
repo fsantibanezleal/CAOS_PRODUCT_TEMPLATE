@@ -378,3 +378,58 @@ def test_contract_foundation_limits_are_frozen_and_only_stricter():
     for invalid in (0, -1, True, 2 * 1024 * 1024):
         with pytest.raises(ConfigurationError):
             ContentLimits(index_bytes=invalid)
+
+
+def collision_bindings(tmp_path: Path, *, shared: bool):
+    from app.services.contracts import SchemaBinding
+
+    result = {}
+    for role, tag in (("index", "first"), ("manifest", "second")):
+        path = tmp_path / f"{tag}.schema.json"
+        identity = "shared" if shared else tag
+        write_json(path, {"$id": f"https://schemas.invalid/{identity}", "type": "object",
+                          "$defs": {"tag": {"const": tag}},
+                          "properties": {"kind": {"$ref": "#/$defs/tag"}}, "required": ["kind"]})
+        result[role] = SchemaBinding(path, tag.title())
+    result["artifact"], result["readiness"] = result["index"], result["manifest"]
+    return result
+
+
+def test_adversarial_schema_identity_collision_is_configuration_failure(tmp_path):
+    from app.services.contracts import ConfigurationError, SchemaRegistry
+
+    with pytest.raises(ConfigurationError):
+        SchemaRegistry(collision_bindings(tmp_path, shared=True))
+
+
+def test_distinct_schema_identities_validate_their_own_definitions(tmp_path):
+    from app.services.contracts import SchemaRegistry, Unavailable
+
+    registry = SchemaRegistry(collision_bindings(tmp_path, shared=False))
+    registry.validate("index", {"kind": "first"})
+    registry.validate("manifest", {"kind": "second"})
+    with pytest.raises(Unavailable):
+        registry.validate("index", {"kind": "second"})
+
+
+def test_adversarial_actual_file_change_during_descriptor_read_is_unavailable(tree, make_client, monkeypatch):
+    """Narrow actual I/O hook mutates only the copied test input after reading."""
+    from app.services import content
+
+    client = make_client(tree)
+    path = tree / "manifests/index.json"
+    original_fstat = content.os.fstat
+    calls = 0
+
+    def changed_after_read(descriptor):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            path.write_bytes(path.read_bytes() + b" ")
+        return original_fstat(descriptor)
+
+    monkeypatch.setattr(content.os, "fstat", changed_after_read)
+    response = client.get("/api/cases")
+    assert calls >= 2, "the actual descriptor before/after boundary was reached"
+    assert_unavailable(response)
+    assert "changed" in response.json()["detail"]["reason"]["en"]
