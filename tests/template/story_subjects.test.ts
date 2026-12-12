@@ -1,6 +1,7 @@
 // EX-022: independent rendered-subject and numerical oracle; no production anchor metadata is consumed.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +12,7 @@ const { chromium } = require('playwright');
 const { servePages } = require('@fasl-work/caos-app-shell/serve');
 const output = resolve(process.argv[2]);
 const baseline = process.argv.includes('--baseline');
+const critical = process.argv.includes('--critical');
 await mkdir(output, { recursive: true });
 
 // Independently evaluate the documented quarter-day recurrence, not the production simulator.
@@ -101,6 +103,14 @@ async function measure(page, specs, context) {
     });
   }, { specs, lang: context.lang });
   const problems = records.filter(r => r.error || !r.subjectVisible || !r.cardVisible || !r.source || r.distance > 2 || r.value !== r.expectedValue || r.unit !== r.expectedUnit);
+  const layout = await page.evaluate(() => {
+    const cards = [...document.querySelectorAll('[data-caos-callout]')].map(node => ({ id: node.getAttribute('data-caos-callout'), ...node.getBoundingClientRect().toJSON() }));
+    const drawing = document.querySelector('.template-story-card')?.getBoundingClientRect().toJSON();
+    return { status: document.querySelector('[data-story-annotations]')?.getAttribute('data-story-annotations'), cards, drawing,
+      overlaps: cards.flatMap((a, i) => cards.slice(i + 1).filter(b => Math.min(a.right, b.right) - Math.max(a.left, b.left) > .5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > .5).map(b => [a.id, b.id])),
+      drawingClear: Boolean(drawing) && cards.every(card => card.bottom <= drawing.top + .5) };
+  });
+  if (layout.status !== 'ready' || layout.overlaps.length || !layout.drawingClear) problems.push({ error: 'callout readiness/card-card/drawing-header clearance', layout });
   const evidence = await page.locator('.template-story-evidence').innerText();
   const semantic = { regime: context.regime, evidence };
   if (context.step === 'phase') {
@@ -119,15 +129,29 @@ async function measure(page, specs, context) {
     if (!semantic.sourceCorrect) problems.push({ error: 'selected update source contradicts actual dt or terminal no-update state', source, terminal });
   }
   if (await page.locator('[data-caos-callout]').count() !== 3) problems.push({ error: 'each admitted step requires exactly three cards' });
-  return { context, records, semantic, problems };
+  return { context, records, semantic, layout, problems };
 }
+async function stablePositive(page, specs, context) {
+  const started = Date.now(); let consecutive = 0, previous = null, last;
+  while (Date.now() - started < 5000) {
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    last = await measure(page, specs, context);
+    const geometry = last.layout.cards.flatMap(card => [card.left, card.top, card.width, card.height]);
+    const unchanged = previous && geometry.length === previous.length && geometry.every((value, i) => Math.abs(value - previous[i]) <= .1);
+    consecutive = !last.problems.length && unchanged ? consecutive + 1 : 0;
+    previous = geometry;
+    if (consecutive >= 30) return { ...last, stability: { consecutive_frames: consecutive, elapsed_ms: Date.now() - started, bound_ms: 5000, geometry_tolerance_css_px: .1 } };
+  }
+  throw new Error(`Positive scene did not remain ready/clear/stable within5seconds: ${JSON.stringify(last)}`);
+}
+
 test('adversarial: story callouts identify visible subjects and live quantities', async () => {
-const results = [], controls = [];
+const results = [], controls = [], captures = [];
 const server = await servePages(join(root, 'frontend/dist'), '/', 0);
 let browser;
 try {
   browser = await chromium.launch({ headless: true, args: ['--no-proxy-server'] });
-  for (const width of baseline ? [390] : [390, 768, 1280]) for (const lang of baseline ? ['en'] : ['en', 'es']) for (const theme of baseline ? ['light'] : ['light', 'dark']) for (const caseId of baseline ? ['EX02_epidemic'] : ['EX02_epidemic', 'EX01_subcritical', 'CTRL_degenerate']) {
+  for (const width of baseline || critical ? [390] : [390, 768, 1280]) for (const lang of baseline || critical ? ['en'] : ['en', 'es']) for (const theme of baseline ? ['light'] : ['light', 'dark']) for (const caseId of baseline ? ['EX02_epidemic'] : critical ? ['EX02_epidemic', 'EX01_subcritical', 'CTRL_degenerate'] : ['EX02_epidemic', 'EX01_subcritical', 'CTRL_degenerate', 'EX03_fast_burn', 'EX04_slow_spread']) {
     const p = JSON.parse(await readFile(join(root, `data/derived/manifests/${caseId}.json`), 'utf8')).params, run = reference(p);
     console.log('Story subject profile', JSON.stringify({ width, lang, theme, caseId }));
     const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 1024 } });
@@ -149,7 +173,7 @@ try {
       const context = { width, lang, theme, caseId, step, state: 'entry', lastIndex: run.rows.length - 1, regime: !(run.rows[run.peak].I > 0) ? 'unseeded' : run.peak === 0 ? 'declining' : run.peak === run.rows.length - 1 ? 'growing' : 'turning' };
       const specs = () => expected(step, p, run, index, metric, lang);
       const initialSpecs = specs();
-      results.push(await measure(page, initialSpecs, context));
+      results.push(await stablePositive(page, initialSpecs, context));
       const plantHere = !baseline && width === 390 && lang === 'en' && theme === 'light' && caseId === 'EX02_epidemic';
       if (plantHere && step === 'context') {
         const old = await page.locator('[data-caos-callout-leader="r0"]').evaluate(line => {
@@ -175,6 +199,7 @@ try {
           document.querySelector('[data-test-planted-subject]').removeAttribute('data-story-subject');
           document.querySelector('[data-test-original-subject]').setAttribute('data-story-subject', 'r0');
         }); await settle(page);
+        const reserved = await page.locator('.template-story-drawing').evaluate(node => Number.parseFloat(getComputedStyle(node).paddingTop));
         for (const fault of ['missing', 'hidden', 'duplicate']) {
           await page.evaluate(fault => {
             const subject = document.querySelector('[data-system-diagram] [data-story-subject="r0"]');
@@ -185,6 +210,7 @@ try {
           const refusal = await measure(page, initialSpecs, context);
           assert.ok(refusal.problems.length > 0, `${fault} subjects must fail, including when no cards render`);
           assert.equal(await page.locator('[data-story-annotations]').getAttribute('data-story-annotations'), 'unavailable');
+          assert.ok(await page.locator('.template-story-drawing').evaluate((node, reserved) => Number.parseFloat(getComputedStyle(node).paddingTop) >= reserved - .5, reserved), 'a refused transient subject must retain the last valid header reservation');
           controls.push({ name: `${fault}-subject-refusal`, measurement: refusal });
           await page.evaluate(fault => {
             const original = document.querySelector('[data-test-original-subject]');
@@ -192,22 +218,22 @@ try {
             if (fault === 'duplicate') document.querySelector('[data-test-duplicate]').remove();
           }, fault); await settle(page);
         }
-        results.push(await measure(page, initialSpecs, { ...context, state: 'restored-after-controls' }));
+        results.push(await stablePositive(page, initialSpecs, { ...context, state: 'restored-after-controls' }));
       }
       if (!baseline) {
         if (step === 'context' || step === 'method') {
           const slider = page.locator('input[type="range"]');
           await slider.press('Home'); await slider.press('ArrowRight'); index = 1; await settle(page);
-          results.push(await measure(page, specs(), { ...context, state: 'cursor1' }));
+          results.push(await stablePositive(page, specs(), { ...context, state: 'cursor1' }));
           await slider.press('End'); index = run.rows.length - 1; await settle(page);
-          results.push(await measure(page, specs(), { ...context, state: 'terminal' }));
+          results.push(await stablePositive(page, specs(), { ...context, state: 'terminal' }));
         } else if (step === 'decision') {
           await page.getByRole('button', { name: lang === 'es' ? 'Pico de contagios' : 'Peak infections', exact: true }).click(); metric = 'peak'; await settle(page);
-          results.push(await measure(page, specs(), { ...context, state: 'peak-metric' }));
+          results.push(await stablePositive(page, specs(), { ...context, state: 'peak-metric' }));
         }
         if (width === 390 && lang === 'es' && theme === 'dark' && caseId === 'EX02_epidemic') {
           await page.addStyleTag({ content: ':root, :root[data-theme] { --font-sans: Verdana, "DejaVu Sans", sans-serif !important; }' }); await settle(page);
-          results.push(await measure(page, specs(), { ...context, state: 'wider-font' }));
+          results.push(await stablePositive(page, specs(), { ...context, state: 'wider-font' }));
         }
       }
       if (!baseline && width === 390 && lang === 'en' && theme === 'light' && caseId === 'EX01_subcritical' && step === 'phase') {
@@ -240,12 +266,19 @@ try {
         controls.push({ name: step === 'method' ? 'stale-cursor' : 'stale-metric', measurement: stale });
         await strong.evaluate((node, original) => { [...node.childNodes].find(n => n.nodeType === Node.TEXT_NODE).textContent = original; }, previous);
       }
-      await page.screenshot({ path: join(output, `${width}-${lang}-${theme}-${caseId}-${step}.png`), fullPage: true });
+      const captureContext = { ...context, state: 'actual-capture', cursor: index, metric };
+      const before = await stablePositive(page, specs(), captureContext);
+      const file = `${width}-${lang}-${theme}-${caseId}-${step}.png`;
+      const png = await page.screenshot({ path: join(output, file), fullPage: true });
+      const after = await measure(page, specs(), captureContext);
+      captures.push({ file, sha256: createHash('sha256').update(png).digest('hex'), before, after });
+      assert.deepEqual(after.problems, [], 'the actual capture must retain the same valid ready scene');
+      await writeFile(join(output, 'capture-receipts.partial.json'), JSON.stringify(captures, null, 2));
     }
-    await writeFile(join(output, 'measurements.partial.json'), JSON.stringify({ results, controls }, null, 2));
+    await writeFile(join(output, 'measurements.partial.json'), JSON.stringify({ results, controls, captures }, null, 2));
     await page.close();
   }
-  await writeFile(join(output, 'measurements.json'), JSON.stringify({ results, controls }, null, 2));
+  await writeFile(join(output, 'measurements.json'), JSON.stringify({ results, controls, captures }, null, 2));
   if (!baseline) assert.equal(controls.length, 9, 'all nine semantic fault controls executed');
   const failed = results.filter(r => r.problems.length);
   assert.deepEqual(failed, [], `Scientific subjects: ${JSON.stringify(failed.slice(0, 3))}`);

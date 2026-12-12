@@ -10,6 +10,7 @@ import {
   Stage,
   Verdict,
   formatNumber,
+  formatTicks,
   pick,
   useShellLang,
   useWorkbenchState,
@@ -227,8 +228,8 @@ export function EulerStepView({ sel }: { sel: Selection | null }) {
 
 /** A domain view of the SIR vector field: trajectory, analytically derived growth nullcline and a linked day readout. */
 function phaseFrame(width: number, height: number, mobile: boolean) {
-  return mobile ? { viewWidth: width, viewHeight: height, left: 86, right: width - 28, top: 36, bottom: height - 48 }
-    : { viewWidth: 960, viewHeight: 520, left: 90, right: 928, top: 24, bottom: 458 };
+  return mobile ? { viewWidth: width, viewHeight: height, left: 108, right: width - 28, top: 36, bottom: height - 48 }
+    : { viewWidth: 960, viewHeight: 520, left: 108, right: 928, top: 24, bottom: 458 };
 }
 
 export function PhasePlaneView({ sel }: { sel: Selection | null }) {
@@ -269,6 +270,8 @@ export function PhasePlaneView({ sel }: { sel: Selection | null }) {
     <Stage label={{ en: 'S-I trajectory and growth nullcline', es: 'Trayectoria S-I y nulclina de crecimiento' }}>
       {({ width, height }) => {
         const maxI = Math.max(...sel.run.I) / n || 1;
+        const yTicks = [0, .25, .5, .75, 1].map(fraction => fraction * maxI);
+        const yLabels = formatTicks(yTicks, lang, { percent: true, digits: 3, grouping: false });
         const mobile = width < 520;
         const { viewWidth, viewHeight, left, right, top, bottom } = phaseFrame(width, height, mobile);
         const font = (base: number) => mobile ? Math.max(14, base) : Math.max(base, 13 / Math.min(width / 960, height / 520));
@@ -281,7 +284,7 @@ export function PhasePlaneView({ sel }: { sel: Selection | null }) {
         return <svg viewBox={`0 0 ${viewWidth} ${viewHeight}`} width={width} height={height} role="img" aria-label={t('S-I phase plane. The vertical nullcline marks when infections stop growing.', 'Plano de fase S-I. La nulclina vertical marca cuándo dejan de crecer los contagios.')} tabIndex={0} onPointerMove={nearest} onFocus={() => scrub(peakIndex)} onKeyDown={nearest} data-phase-plane="" data-layout={mobile ? 'mobile' : 'desktop'}>
           <title>{t('S-I phase plane with live trajectory and threshold', 'Plano de fase S-I con trayectoria en vivo y umbral')}</title>
           {[0, .25, .5, .75, 1].map((tick) => <g key={`x${tick}`}><line x1={x(tick)} x2={x(tick)} y1={top} y2={bottom} stroke="var(--color-border)"/><text x={x(tick)} y={mobile ? bottom + 22 : 482} textAnchor="middle" fill="var(--color-fg-subtle)" fontSize={font(14)}>{formatNumber(tick * 100, lang, { decimals: 0 })}%</text></g>)}
-          {[0, .25, .5, .75, 1].map((tick) => <g key={`y${tick}`}><line x1={left} x2={right} y1={y(tick * maxI)} y2={y(tick * maxI)} stroke="var(--color-border)"/><text x={left - 7} y={y(tick * maxI) + 4} textAnchor="end" fill="var(--color-fg-subtle)" fontSize={font(14)}>{formatNumber(tick * maxI * 100, lang, { decimals: 1 })}%</text></g>)}
+          {yTicks.map((value, tick) => <g key={`y${tick}`}><line x1={left} x2={right} y1={y(value)} y2={y(value)} stroke="var(--color-border)"/><text x={left - 7} y={y(value) + 4} textAnchor="end" fill="var(--color-fg-subtle)" fontSize={font(14)}>{yLabels[tick]}</text></g>)}
           <line x1={thresholdX} x2={thresholdX} y1={top} y2={bottom} stroke="var(--color-warn)" strokeWidth="2" strokeDasharray="7 5"/><text x={viewWidth / 2} y={mobile ? 22 : 42} textAnchor="middle" fill="var(--color-warn)" fontSize={font(14)} data-story-subject="threshold">S/N = γ/β = {formatNumber(threshold * 100, lang, { decimals: 1 })}%{threshold > 1 ? ' (>100%)' : ''}</text>
           <path data-phase-trajectory="" d={path} fill="none" stroke="var(--color-accent)" strokeWidth="3" strokeLinejoin="round"/>
           <circle cx={x(sel.run.S[peakIndex]! / n)} cy={y(sel.run.I[peakIndex]! / n)} r="5" fill="var(--color-warn)" stroke="var(--color-bg)" strokeWidth="2" data-story-subject="peak"/>

@@ -69,7 +69,7 @@ export function StoryStage({ items, children, onBand }: {
   }, [items, band, lang]);
   return <div ref={host} className="template-story-stage" data-story-annotations={placed ? 'ready' : 'unavailable'}>
     <SceneCallouts items={placed ?? []} placement="header" className="template-story-callouts"
-      onLayout={({ bandHeight }) => { setBand(bandHeight); onBand?.(bandHeight); }}/>
+      onLayout={({ bandHeight }) => { if (bandHeight > 0) { setBand(bandHeight); onBand?.(bandHeight); } }}/>
     {!placed && <p className="template-story-annotation-state" role="status">{lang === 'es' ? 'Las anotaciones no están disponibles para esta vista.' : 'Annotations are unavailable for this view.'}</p>}
     <div ref={drawing} className="template-story-drawing" style={band > 0 ? { paddingTop: band } : undefined}>{children}</div>
   </div>;
