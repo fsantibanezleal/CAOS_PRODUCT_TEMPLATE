@@ -34,12 +34,14 @@ test('adversarial: mobile scientific views retain readable quantities and both p
         const geometry=await page.locator(selector).evaluate(svg=>{
           const box=svg.getBoundingClientRect(),matrix=svg.getScreenCTM();
           const scale=Math.min(Math.hypot(matrix.a,matrix.b),Math.hypot(matrix.c,matrix.d));
-          return {width:box.width,height:box.height,viewBox:svg.getAttribute('viewBox'),labels:[...svg.querySelectorAll('text')].map(text=>{
+          const body=svg.closest('.caos-plot-body')?.getBoundingClientRect();
+          return {width:box.width,height:box.height,bodyWidth:body?.width,viewBox:svg.getAttribute('viewBox'),labels:[...svg.querySelectorAll('text')].map(text=>{
             const r=text.getBoundingClientRect();return {text:text.textContent,px:Number.parseFloat(getComputedStyle(text).fontSize)*scale,
               inside:r.left>=box.left-1&&r.right<=box.right+1&&r.top>=box.top-1&&r.bottom<=box.bottom+1};
           })};
         });
         const record={width,lang,theme,wide,caseId,step,geometry};records.push(record);
+        if(geometry.bodyWidth!==undefined&&geometry.width>geometry.bodyWidth+1)findings.push({...record,error:'scientific drawing exceeds its plot body width'});
         if(geometry.labels.length<8)findings.push({...record,error:'missing numerical drawing labels'});
         for(const label of geometry.labels)if(label.px<12.99||!label.inside)findings.push({width,lang,theme,wide,caseId,step,label});
         if(step==='phase'&&!geometry.labels.some(label=>label.text.includes('I/N')))findings.push({width,lang,theme,step,error:'missing visible infected-fraction axis I/N'});
