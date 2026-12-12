@@ -301,3 +301,80 @@ def test_adversarial_explicit_factory_interface_gap_is_separate():
     """A missing reviewed API is a separate RED, not every behavior test's setup."""
     parameters = inspect.signature(create_app).parameters
     assert {"settings", "contract"} <= set(parameters), "reviewed explicit factory API is absent"
+
+
+def foundation_registry(tmp_path: Path, schema: dict):
+    """An explicitly authored local schema, never a domain-data provider."""
+    from app.services.contracts import SchemaBinding, SchemaRegistry
+
+    path = tmp_path / "authored.schema.json"
+    write_json(path, schema)
+    binding = SchemaBinding(path, "AuthoredFixture")
+    return SchemaRegistry(dict.fromkeys(("index", "manifest", "artifact", "readiness"), binding))
+
+
+@pytest.mark.parametrize("raw", [
+    b'\xef\xbb\xbf{}', b'\xff', b'{"x":1,"x":2}', b'{"x":1,"\\u0078":2}',
+    b'{"x":NaN}', b'{"x":Infinity}', b'{"x":1e309}', b'{"x":9007199254740992}',
+    b'{"x":-9007199254740992}', b'{"x":"\\ud800"}', b'{"\\ud800":1}',
+])
+def test_contract_foundation_rejects_invalid_json_envelopes(raw):
+    from app.services.contracts import Unavailable, decode_json
+
+    with pytest.raises(Unavailable):
+        decode_json(raw)
+
+
+def test_contract_foundation_depth_boundary_and_cycles():
+    from app.services.contracts import Unavailable, decode_json, validate_json_domain
+
+    assert decode_json(b"[" * 128 + b"0" + b"]" * 128) is not None
+    with pytest.raises(Unavailable):
+        decode_json(b"[" * 129 + b"0" + b"]" * 129)
+    cyclic = []
+    cyclic.append(cyclic)
+    with pytest.raises(Unavailable):
+        validate_json_domain(cyclic)
+
+
+@pytest.mark.parametrize("number", [9007199254740992.0, 1e300])
+def test_contract_foundation_keeps_float_numbers_but_bounds_integer_fields(tmp_path, number):
+    from app.services.contracts import Unavailable, decode_json
+
+    schema = {"type": "object", "properties": {"n": {"type": "number"}, "i": {"type": "integer"}},
+              "required": ["n", "i"], "additionalProperties": False}
+    registry = foundation_registry(tmp_path, schema)
+    value = decode_json(json.dumps({"n": number, "i": 1.0}).encode())
+    registry.validate("artifact", value)
+    for wrong in (number, True, 1.5):
+        with pytest.raises(Unavailable):
+            registry.validate("artifact", {"n": number, "i": wrong})
+
+
+def test_contract_foundation_local_refs_and_schema_defects(tmp_path):
+    from app.services.contracts import ConfigurationError, Unavailable
+
+    schema = {"type": "object", "$defs": {"count": {"type": "integer"}},
+              "properties": {"count": {"$ref": "#/$defs/count"}}, "required": ["count"]}
+    registry = foundation_registry(tmp_path, schema)
+    registry.validate("index", {"count": 2})
+    with pytest.raises(Unavailable):
+        registry.validate("index", {"count": False})
+    with pytest.raises(ConfigurationError):
+        foundation_registry(tmp_path, {"$ref": "https://unregistered.invalid/schema.json"})
+    write_json(tmp_path / "neighbor.schema.json", {"type": "object"})
+    with pytest.raises(ConfigurationError):
+        foundation_registry(tmp_path, {"$ref": "neighbor.schema.json"})
+
+
+def test_contract_foundation_limits_are_frozen_and_only_stricter():
+    from dataclasses import FrozenInstanceError
+    from app.services.contracts import ConfigurationError, ContentLimits
+
+    limits = ContentLimits(index_bytes=256)
+    assert limits.index_bytes == 256
+    with pytest.raises(FrozenInstanceError):
+        limits.index_bytes = 512
+    for invalid in (0, -1, True, 2 * 1024 * 1024):
+        with pytest.raises(ConfigurationError):
+            ContentLimits(index_bytes=invalid)
