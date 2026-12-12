@@ -201,3 +201,32 @@ def section(text: str, name: str) -> tuple[int, int]:
     assert len(hits) == 1, f"SDD plant needs exactly one visible level-2 section {name!r}; found {len(hits)}"
     i = hits[0]
     return headings[i][0], (headings[i + 1][0] if i + 1 < len(headings) else len(text))
+
+
+def document_guard_tree(dest: Path) -> Path:
+    """Bound structural plants to admitted test data, independently of product corpus size.
+
+    This does not replace full-corpus release validation. Real guard/registry bytes
+    and subprocess limits remain unchanged; root, provider and example JSON all run.
+    """
+    repo = make_tree(dest, "scripts/check_documents.py", "scripts/check_contracts.py",
+                     "tests/contracts/contract_schemas.py", "docs/contracts/api.openapi.json")
+    contracts = repo / "docs/contracts"
+    (contracts / "schemas").mkdir(exist_ok=True)
+    (contracts / "examples").mkdir(exist_ok=True)
+    header = "| id | version | owner | schema file | example | documents | producer test | consumer test | missing-data behavior | provider | model io | swap test | status |\n"
+    row = "| trace | 1.0.0 | guard fixture | docs/contracts/schemas/guard-trace.schema.json | docs/contracts/examples/trace.json | data/derived/*/trace.json | tests/test_contract_documents.py | tests/test_contract_documents.py | Missing control input is refused. | baseline:docs/contracts/examples/trace.json | - | tests/test_contract_documents.py | real |\n"
+    control = "| params-record | 1.0.0 | guard fixture | docs/contracts/schemas/plant.schema.json | docs/contracts/examples/plant.json | - | tests/test_contract_documents.py | tests/test_contract_documents.py | Missing control input is refused. | baseline:docs/contracts/examples/plant.json | - | tests/test_contract_documents.py | real |\n"
+    (contracts / "schemas/plant.schema.json").write_text('{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object"}', encoding="utf-8")
+    (contracts / "examples/plant.json").write_text('{}', encoding="utf-8")
+    (contracts / "catalog.md").write_text("# Structural guard fixture\n\n" + header + "|" + "---|" * 13 + "\n" + row + control + "\n## History\n", encoding="utf-8")
+    schema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object",
+              "properties": {"values": {"type": "array", "minItems": 1, "items": {"type": "number"}}},
+              "required": ["values"], "additionalProperties": False}
+    (contracts / "schemas/guard-trace.schema.json").write_text(json.dumps(schema), encoding="utf-8")
+    for rel in ["docs/contracts/examples/trace.json", "data/derived/guard/trace.json",
+                "docs/contracts/fixtures/data/derived/guard/trace.json"]:
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{"values":[1,2,3]}', encoding="utf-8")
+    return repo
