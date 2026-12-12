@@ -107,3 +107,5 @@ check is empty, and when a gate names a test that does not exist.
 | ND-006 | Delete each authoritative inventory source; errors cannot become empty-list passes. | `tests/adversarial/test_check_notebook_depth.py::test_adversarial_inventory_admission` |
 | ND-007 | An executable notebook cell and side-effectful stage must remain unexecuted under the no-site-packages CLI; then thin prose must be refused. | `tests/adversarial/test_check_notebook_depth.py::test_adversarial_static_cli_refuses_bad_notebook_without_execution` |
 | ND-008 | Copy the actual bilingual curriculum and remove the Spanish lesson's real image outputs; the source passes and the changed copy fails. | `tests/adversarial/test_check_notebook_depth.py::test_adversarial_committed_curriculum_mutation_fails` |
+
+| NB-093 | Plant every disallowed C0 and DEL in JSON-escaped Markdown and code sources, as strings and line arrays. Verify file/cell/code-point refusal; keep TAB/LF/CR, accented Spanish and literal backslash LaTeX positive controls. | `tests/test_check_notebooks.py::test_decoded_source_controls_are_refused` (and `test_literal_latex_and_allowed_source_whitespace_pass`) |

@@ -29,6 +29,10 @@ any other pin (an alias with a range is a finding), the lock must record the sam
 ``node_modules/<alias>`` (under the alias's own name), and the SDD technology table must carry the alias's own name with that
 version, in the ``package`` column, like any other package.
 
+A repository-contained ``file:`` .tgz is admitted only after verifying the exact lock-root spec, resolved target,
+SHA512 integrity of actual bytes, safe bounded archive and package name/version. Inspection never extracts or executes
+content. The table records that verified version, never the file path; ordinary registry checks remain unchanged.
+
 Pins are compared by normalised name (lower case, ``_`` and ``.`` as ``-``, extras dropped). Standard library only
 (CI installs nothing; ``tomllib`` is in Python 3.11 and later).
 
@@ -36,10 +40,18 @@ Usage: ``python scripts/check_tech_matrix.py [repo_root]``. Exit 0 consistent, 1
 """
 from __future__ import annotations
 
+import base64
+import gzip
+import hashlib
+import hmac
+import io
 import json
 import re
+import stat
 import sys
-from pathlib import Path
+import tarfile
+import zlib
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 ROOT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[1]
 SDD = ROOT / "docs" / "design" / "SDD.md"
@@ -257,6 +269,121 @@ def _holds(v: Semver, op: str, bound: Semver) -> bool:
 
 # ------------------------------------------------------------------ package.json and its lock
 
+MAX_ARCHIVE_BYTES = 16 * 1024 * 1024
+MAX_TAR_BYTES = 64 * 1024 * 1024
+MAX_ARCHIVE_MEMBERS = 4096
+MAX_MEMBER_BYTES = 16 * 1024 * 1024
+MAX_MANIFEST_BYTES = 64 * 1024
+
+
+def archive_path(spec: str) -> Path:
+    """Resolve a relative npm file spec without admitting redirected components."""
+    if not isinstance(spec, str) or not spec.startswith("file:"):
+        raise ValueError("archive resolution must be an explicit relative file: spec")
+    name = spec[5:]
+    if (not name or name != name.strip() or any(c in name for c in "\\\x00:%?#")
+            or PurePosixPath(name).is_absolute() or PureWindowsPath(name).drive
+            or PureWindowsPath(name).root or "//" in name):
+        raise ValueError("archive path must be relative, local and unencoded")
+    current = ROOT.resolve()
+    for part in ("frontend", *PurePosixPath(name).parts):
+        current = current.parent if part == ".." else current / part
+        if not current.is_relative_to(ROOT.resolve()):
+            raise ValueError("archive path escapes the repository")
+        if current.is_symlink() or getattr(current, "is_junction", lambda: False)():
+            raise ValueError("archive path contains a redirect")
+        if current.exists() and getattr(current.lstat(), "st_file_attributes", 0) & 0x400:
+            raise ValueError("archive path contains a redirected reparse point")
+    if current.suffix.lower() != ".tgz" or not current.is_file() or not stat.S_ISREG(current.stat().st_mode):
+        raise ValueError("archive must be an existing regular .tgz file")
+    return current.resolve()
+
+
+def archive_semver(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    match = re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?", value)
+    if not match:
+        return False
+    for index in (4, 5):
+        for part in (match[index] or "").split(".") if match[index] else ():
+            if not re.fullmatch(r"[0-9A-Za-z-]+", part) or index == 4 and part.isdigit() and len(part) > 1 and part[0] == "0":
+                return False
+    return True
+
+
+def archive_pin(name: str, spec: str, entry: dict) -> str:
+    """Verify bytes and bounded metadata, never extract or execute package content."""
+    if entry.get("link"):
+        raise ValueError("an archive lock entry cannot be a linked directory")
+    target = archive_path(spec)
+    if archive_path(entry.get("resolved")) != target:
+        raise ValueError("lock resolved target differs from the declared archive")
+    integrity = entry.get("integrity")
+    token = re.fullmatch(r"sha512-([A-Za-z0-9+/]+={0,2})", integrity) if isinstance(integrity, str) else None
+    if not token:
+        raise ValueError("archive needs exactly one canonical SHA512 integrity token")
+    expected = base64.b64decode(token[1], validate=True)
+    if len(expected) != 64 or base64.b64encode(expected).decode("ascii") != token[1]:
+        raise ValueError("archive SHA512 integrity encoding is invalid")
+    with target.open("rb") as stream:
+        raw = stream.read(MAX_ARCHIVE_BYTES + 1)
+    if len(raw) > MAX_ARCHIVE_BYTES:
+        raise ValueError("compressed archive byte limit exceeded")
+    if not hmac.compare_digest(hashlib.sha512(raw).digest(), expected):
+        raise ValueError("archive SHA512 integrity differs from actual bytes")
+    with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
+        unpacked = stream.read(MAX_TAR_BYTES + 1)
+    if len(unpacked) > MAX_TAR_BYTES:
+        raise ValueError("inflated archive byte limit exceeded")
+    seen, metadata = set(), None
+    with tarfile.open(fileobj=io.BytesIO(unpacked), mode="r:") as archive:
+        for count, member in enumerate(archive, 1):
+            if count > MAX_ARCHIVE_MEMBERS or member.size < 0 or member.size > MAX_MEMBER_BYTES:
+                raise ValueError("archive member limit exceeded")
+            parts = member.name.rstrip("/").split("/")
+            if (not parts or parts[0] != "package" or any(p in ("", ".", "..") for p in parts)
+                    or any(c in member.name for c in "\\\x00:")
+                    or not (member.isfile() or member.isdir()) or member.sparse is not None):
+                raise ValueError("unsafe archive path, link or special member")
+            identity = "/".join(parts).casefold()
+            if identity in seen:
+                raise ValueError("duplicate or case-colliding archive member")
+            seen.add(identity)
+            if identity == "package/package.json":
+                if member.name != "package/package.json" or not member.isfile():
+                    raise ValueError("package metadata must be a regular package/package.json")
+                if member.size > MAX_MANIFEST_BYTES:
+                    raise ValueError("package metadata byte limit exceeded")
+                stream = archive.extractfile(member)
+                if stream is None:
+                    raise ValueError("package metadata is missing")
+                with stream:
+                    metadata = stream.read(MAX_MANIFEST_BYTES + 1)
+        if len(unpacked) % 512 or unpacked[archive.offset:archive.offset + 1024] != bytes(1024) or any(unpacked[archive.offset:]):
+            raise ValueError("malformed or trailing archive payload")
+    if metadata is None:
+        raise ValueError("archive has no package/package.json")
+
+    def unique_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate package metadata key")
+            result[key] = value
+        return result
+
+    def invalid_constant(value):
+        raise ValueError(f"nonfinite package metadata constant: {value}")
+
+    manifest = json.loads(metadata.decode("utf-8"), object_pairs_hook=unique_keys, parse_constant=invalid_constant)
+    version = manifest.get("version") if isinstance(manifest, dict) else None
+    if (not isinstance(manifest, dict) or manifest.get("name") != name
+            or entry.get("name", name) != name or not archive_semver(version) or version != entry.get("version")):
+        raise ValueError("archive package name/version differs from dependency/lock or is not valid SemVer")
+    return version
+
+
 def flatten_overrides(node: dict, parent: str | None = None) -> list[tuple[str, str]]:
     """The (package, spec) leaves of an ``overrides`` object: keys are ``pkg`` or ``pkg@selector``, ``"."`` stands for the parent."""
     out: list[tuple[str, str]] = []
@@ -295,6 +422,13 @@ def node_pins(findings: list[str]) -> dict[str, tuple[str, str]]:
             locked = packages.get(f"node_modules/{name}", {}).get("version")
             if not locked:
                 findings.append(f"{name} is unpinned ({spec!r}): frontend/package-lock.json has no node_modules/{name} entry")
+                continue
+            if isinstance(spec, str) and spec.startswith("file:"):
+                try:
+                    version = archive_pin(name, spec, packages[f"node_modules/{name}"])
+                    add_pin(pins, norm(name), version, "frontend/package-lock.json verified local archive", findings)
+                except (OSError, ValueError, EOFError, tarfile.TarError, zlib.error, RecursionError) as error:
+                    findings.append(f"{name}: invalid local archive pin: {error}")
                 continue
             alias = ALIAS.match(spec)
             if alias:

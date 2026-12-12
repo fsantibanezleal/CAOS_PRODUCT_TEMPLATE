@@ -296,8 +296,17 @@ def required_paths(root, config):
     """The documents a shipped or staged tree must hold: ``required`` of the config plus every document the catalog names under
     ``data/derived/`` or ``models/``. Since 0.15.004 the documents of a contract that ``readiness_exceptions`` declares not shipped
     (state ``training`` or ``missing``) are not required: the slot is answered by the product's declared fallback, as the readiness
-    checks already admit. A ``partial`` or undeclared contract still requires its documents."""
+    checks already admit. A ``partial`` or undeclared contract still requires its documents. An explicit custom provider owns
+    inventory semantics through its actual checker and validators, so only its configured ``required`` inventory applies."""
     result = set(config["required"])
+    if config.get("readiness_provider"):
+        checker = config.get("readiness_check")
+        if not isinstance(checker, str) or not checker.strip():
+            raise Failure("A custom readiness_provider requires the product's readiness_check.")
+        validators = config.get("validators")
+        if not isinstance(validators, list) or not validators:
+            raise Failure("A custom readiness_provider requires nonempty product validators.")
+        return sorted(result)
     exceptions = config.get("readiness_exceptions", {})
     catalog = root / "docs/contracts/catalog.md"
     if catalog.is_file():

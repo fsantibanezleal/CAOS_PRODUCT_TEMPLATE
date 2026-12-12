@@ -159,7 +159,7 @@ def _instantiate_a_copy(tmp_path: Path, *, ci_edit=None, expected_exit: int = 0)
         ci.write_text(ci_edit(ci.read_text(encoding="utf-8")), encoding="utf-8")
     # the script resolves its root from its own location: run the COPY's script, never this repository's
     res = subprocess.run([sys.executable, str(copy / "scripts" / "instantiate.py"), "--slug", "probe", "--name", "Probe",
-                          "--repo", "CAOS_Probe", "--deploy", "pages", "--visibility", "public", "--tagline-en",
+                          "--repo", "CAOS_Probe", "--deploy", "pages", "--domain", "probe.example.org", "--visibility", "public", "--tagline-en",
                           "A probe.", "--tagline-es", "Una sonda.", "--no-run"], capture_output=True, text=True, cwd=copy)
     assert res.returncode == expected_exit, res.stdout + res.stderr
     return copy, res

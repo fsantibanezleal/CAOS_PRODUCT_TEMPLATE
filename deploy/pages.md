@@ -8,12 +8,11 @@ and checks the live site (`scripts/check_live.py`). It never rebakes, trains or 
 
 1. Enable Pages with GitHub Actions as the source:
    `gh api -X POST repos/<owner>/<repo>/pages -f build_type=workflow`
-2. With a custom domain, `scripts/instantiate.py --domain` wrote a CNAME file into `frontend/public/`; set the domain on the
+2. The required `scripts/instantiate.py --domain` wrote the product CNAME into `frontend/public/`; set that exact domain on the
    repository as well (the file alone does not set it for an Actions deploy):
    `gh api -X PUT repos/<owner>/<repo>/pages -f cname=<sub>.fasl-work.com`
 3. Create the DNS record as a CNAME to `<owner>.github.io`, DNS only (not proxied), so GitHub can issue the
    certificate; enforce HTTPS once it is issued:
    `gh api -X PUT repos/<owner>/<repo>/pages -F https_enforced=true`
 
-Without a custom domain the site is a project page at `https://<owner>.github.io/<repo>/`, and the deploy builds
-with that base path.
+A CAOS product is delivered at its own-domain URL. A raw Pages project URL is infrastructure, not a valid product URL. Domain selection and the owner's DNS action precede deployment; the file alone proves neither ownership nor availability. After certificate issuance and HTTPS enforcement, check the own-domain routes, assets and `build.json` against the exact released commit before claiming the product is deployed.
