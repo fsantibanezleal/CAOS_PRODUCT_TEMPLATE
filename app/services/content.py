@@ -10,6 +10,7 @@ import stat
 from .contracts import (
     ArtifactPointer, CasePointer, ConfigurationError, ContentContract, ContentLimits,
     Document, NotFound, SchemaRegistry, Unavailable, decode_json, require,
+    regular_ancestors,
 )
 
 INDEX = "manifests/index.json"
@@ -45,6 +46,15 @@ def _identity(info):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, getattr(info, "st_birthtime_ns", None)
 
 
+def _cleanup_preserving_primary(action, descriptor: int, primary: BaseException) -> None:
+    try:
+        action()
+    except BaseException as secondary:
+        primary.cleanup_errors = (*getattr(primary, "cleanup_errors", ()), secondary)
+        primary.cleanup_descriptor = descriptor
+        BaseException.add_note(primary, "Content descriptor cleanup also failed: " + type(secondary).__name__)
+
+
 class ContentStore:
     def __init__(self, root: Path, contract: ContentContract) -> None:
         if not isinstance(contract, ContentContract) or not isinstance(contract.limits, ContentLimits):
@@ -60,7 +70,7 @@ class ContentStore:
         except NotFound as exc:
             raise Unavailable("path") from exc
         current = self.root
-        _regular(current, directory=True)
+        regular_ancestors(current, directory=True)
         parts = relative.split("/")
         for index, part in enumerate(parts):
             current = current / part
@@ -69,12 +79,17 @@ class ContentStore:
             raise Unavailable("path")
         return current, info
 
-    def _read(self, relative: str, role: str, limit: int) -> Document:
+    def _read(self, relative: str, role: str, limit: int, *, integrity: ArtifactPointer | None = None) -> Document:
         try:
             path, named_before = self._path(relative)
             flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
             descriptor = os.open(path, flags)
-            with os.fdopen(descriptor, "rb") as stream:
+            try:
+                stream = os.fdopen(descriptor, "rb")
+            except BaseException as primary:
+                _cleanup_preserving_primary(lambda: os.close(descriptor), descriptor, primary)
+                raise
+            try:
                 opened = os.fstat(stream.fileno())
                 if not stat.S_ISREG(opened.st_mode) or _identity(opened) != _identity(named_before):
                     raise Unavailable("changed")
@@ -88,10 +103,25 @@ class ContentStore:
                         or named_before.st_ctime_ns != named_after.st_ctime_ns
                         or len(raw) != opened.st_size):
                     raise Unavailable("changed")
+            except BaseException as primary:
+                _cleanup_preserving_primary(stream.close, descriptor, primary)
+                raise
+            else:
+                try:
+                    stream.close()
+                except BaseException as primary:
+                    primary.cleanup_descriptor = descriptor
+                    raise
             if len(raw) > limit:
                 raise Unavailable("bounds")
         except OSError as exc:
-            raise Unavailable("missing" if isinstance(exc, FileNotFoundError) else "io") from exc
+            failure = Unavailable("missing" if isinstance(exc, FileNotFoundError) else "io")
+            failure.cleanup_errors = getattr(exc, "cleanup_errors", ())
+            failure.cleanup_descriptor = getattr(exc, "cleanup_descriptor", None)
+            raise failure from exc
+        if integrity is not None:
+            require(integrity.declared_bytes is None or len(raw) == integrity.declared_bytes, "integrity")
+            require(integrity.sha256 is None or hashlib.sha256(raw).hexdigest() == integrity.sha256, "integrity")
         value = decode_json(raw, depth=self.limits.depth)
         self.registry.validate(role, value)
         return Document(relative, raw, value)
@@ -185,11 +215,9 @@ class ContentStore:
         if selected is None:
             raise NotFound("artifact")
         pointer, manifest = selected
-        result = self._read(relative, pointer.schema_key, self.limits.artifact_bytes)
+        result = self._read(relative, pointer.schema_key, self.limits.artifact_bytes, integrity=pointer)
         if pointer.schema_key != "artifact":
             self.registry.validate("artifact", result.value)
-        require(pointer.declared_bytes is None or len(result.raw) == pointer.declared_bytes, "integrity")
-        require(pointer.sha256 is None or hashlib.sha256(result.raw).hexdigest() == pointer.sha256, "integrity")
         self.contract.validate_artifact(pointer, manifest.value, result.value)
         return result
 

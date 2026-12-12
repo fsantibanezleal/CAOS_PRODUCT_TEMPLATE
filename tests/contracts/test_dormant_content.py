@@ -433,3 +433,111 @@ def test_adversarial_actual_file_change_during_descriptor_read_is_unavailable(tr
     assert calls >= 2, "the actual descriptor before/after boundary was reached"
     assert_unavailable(response)
     assert "changed" in response.json()["detail"]["reason"]["en"]
+
+
+def mark_reparse_ancestor(monkeypatch, ancestor: Path) -> None:
+    """Narrow Windows metadata port on a real directory, not an admission stub."""
+    from types import SimpleNamespace
+
+    original = Path.lstat
+
+    def observed(path, *args, **kwargs):
+        info = original(path, *args, **kwargs)
+        if path == ancestor:
+            values = {name: getattr(info, name) for name in dir(info) if name.startswith("st_")}
+            values["st_file_attributes"] = getattr(info, "st_file_attributes", 0) | 0x400
+            return SimpleNamespace(**values)
+        return info
+
+    monkeypatch.setattr(Path, "lstat", observed)
+
+
+def test_adversarial_data_root_reparse_ancestor_is_unavailable(tree, make_client, monkeypatch):
+    mark_reparse_ancestor(monkeypatch, tree.parent)
+    client = make_client(tree)
+    assert client.get("/health").status_code == 200
+    assert_unavailable(client.get("/api/cases"))
+
+
+def test_adversarial_schema_reparse_ancestor_refuses_configuration(tmp_path, monkeypatch):
+    from app.services.contracts import ConfigurationError, SchemaBinding, SchemaRegistry
+
+    directory = tmp_path / "schema-parent" / "contracts"
+    directory.mkdir(parents=True)
+    path = directory / "authored.schema.json"
+    write_json(path, {"type": "object"})
+    bindings = dict.fromkeys(("index", "manifest", "artifact", "readiness"), SchemaBinding(path, "Authored"))
+    mark_reparse_ancestor(monkeypatch, directory.parent)
+    with pytest.raises(ConfigurationError):
+        SchemaRegistry(bindings)
+
+
+def test_adversarial_raw_integrity_precedes_json_and_schema_admission(tree, make_client):
+    from app.services.contracts import Unavailable
+
+    _, _, path = selected(tree)
+    path.write_bytes(b"{")  # both malformed JSON and wrong declared original size
+    store = make_client(tree).app.state.content_store
+    with pytest.raises(Unavailable) as failure:
+        store.artifact(selected(tree)[1]["artifact"]["path"])
+    assert failure.value.code == "integrity", "raw admission must precede parsing/schema cost"
+
+
+def test_adversarial_fdopen_failure_closes_its_exact_descriptor(tree, make_client, monkeypatch):
+    from app.services import content
+    from app.services.contracts import Unavailable
+
+    store = make_client(tree).app.state.content_store
+    original_close, original_fstat = content.os.close, content.os.fstat
+    primary = OSError("authored fdopen failure")
+    owned = []
+
+    def fail_fdopen(descriptor, *_args, **_kwargs):
+        owned.append(descriptor)
+        raise primary
+
+    monkeypatch.setattr(content.os, "fdopen", fail_fdopen)
+    try:
+        with pytest.raises(Unavailable) as failure:
+            store.index()
+        assert failure.value.__cause__ is primary
+        assert len(owned) == 1
+        with pytest.raises(OSError):
+            original_fstat(owned[0])
+    finally:
+        for descriptor in owned:
+            try:
+                original_close(descriptor)
+            except OSError:
+                pass
+
+
+def test_adversarial_fdopen_primary_and_secondary_cleanup_are_retained(tree, make_client, monkeypatch):
+    from app.services import content
+    from app.services.contracts import Unavailable
+
+    store = make_client(tree).app.state.content_store
+    original_close = content.os.close
+    primary, secondary = OSError("authored fdopen failure"), OSError("authored close failure")
+    owned = []
+
+    def fail_fdopen(descriptor, *_args, **_kwargs):
+        owned.append(descriptor)
+        raise primary
+
+    def fail_close(descriptor):
+        if descriptor in owned:
+            raise secondary
+        return original_close(descriptor)
+
+    monkeypatch.setattr(content.os, "fdopen", fail_fdopen)
+    monkeypatch.setattr(content.os, "close", fail_close)
+    try:
+        with pytest.raises(Unavailable) as failure:
+            store.index()
+        assert failure.value.__cause__ is primary
+        assert failure.value.cleanup_errors == (secondary,)
+        assert failure.value.cleanup_descriptor == owned[0]
+    finally:
+        for descriptor in owned:
+            original_close(descriptor)

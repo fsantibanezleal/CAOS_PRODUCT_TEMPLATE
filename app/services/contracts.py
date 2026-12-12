@@ -9,6 +9,7 @@ import json
 import math
 from pathlib import Path
 import re
+import stat
 from types import MappingProxyType
 from typing import Protocol, runtime_checkable
 from urllib.parse import urljoin
@@ -34,6 +35,8 @@ class ContentFailure(Exception):
     def __init__(self, code: str = "invalid") -> None:
         super().__init__(code)
         self.code = code
+        self.cleanup_errors: tuple[BaseException, ...] = ()
+        self.cleanup_descriptor: int | None = None
 
 
 class Unavailable(ContentFailure):
@@ -115,6 +118,20 @@ class ContentContract(Protocol):
 def require(condition: bool, code: str = "invalid") -> None:
     if not condition:
         raise ContractViolation(code)
+
+
+def regular_ancestors(path: Path, *, directory: bool):
+    """Check every absolute ancestor before following any configured path."""
+    absolute = path.absolute()
+    ancestors = [*reversed(absolute.parents), absolute]
+    for index, member in enumerate(ancestors):
+        info = member.lstat()
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+            raise Unavailable("path")
+        is_directory = index < len(ancestors) - 1 or directory
+        if not (stat.S_ISDIR(info.st_mode) if is_directory else stat.S_ISREG(info.st_mode)):
+            raise Unavailable("path")
+    return info
 
 
 def _scalar(text: str) -> None:
@@ -234,8 +251,7 @@ class SchemaRegistry:
                 if type(key) is not str or not isinstance(binding, SchemaBinding):
                     raise ConfigurationError("Invalid schema binding")
                 path = binding.path.absolute()
-                if path.is_symlink() or not path.is_file():
-                    raise ConfigurationError("Schema must be a local regular file")
+                regular_ancestors(path, directory=False)
                 with path.open("rb") as source:
                     raw = source.read(MAX_DOCUMENT_BYTES + 1)
                 schema = decode_json(raw)
