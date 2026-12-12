@@ -4,6 +4,8 @@
 /* padding-top is the band the callout cards measured (StoryStage); 86 px and 130 px hold the first frame before it is measured */
 .template-story-drawing { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; padding-top: 86px; }
 .template-story-card { display: flex; flex: 1 1 0; min-height: 0; }
+/* The shell makes a filling plot non-flexing on narrow screens; its explicit width must stay tied to this card so Stage
+   measures the real viewport instead of the figure's SVG min-content width (issue #197). */
 .template-story-card > * { flex: 1 1 0; width: 100%; min-width: 0; min-height: 0; }
 
 .template-story-evidence { display: grid; align-content: start; gap: .55rem; }

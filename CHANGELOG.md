@@ -8,6 +8,8 @@ All notable changes to this template. Versions are X.XX.XXX; VERSION is the sing
 
 - Adopt shared shell 0.26.5 exactly and rerun the complete template gate against the packed shell candidate. This carries the measured callout layout corrections and keeps the example on the supported patched Router 8.5.4 baseline. Release acceptance remains pending until the shell package is published and the clean installed-package gate and rendered phone/tablet/desktop matrix pass on that exact registry package.
 
+- Keep story plots within their flex cards at phone widths so the shared shell measures the actual stage rather than the SVG's intrinsic desktop width; add an owning browser check for plot-body containment.
+
 - `check_version_coherence.py` admits an `## [Unreleased]` entry above the released version between releases, and refuses
   it on main (`GITHUB_REF`) or with `--release`. VERSION and the baked documents now move only with the release bake: a
   version bumped early marked every baked document stale and turned develop red until the release.
