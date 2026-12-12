@@ -6,6 +6,10 @@ reasons are its section Missing-data states.
 
 | ID | Requirement | Gate |
 |---|---|---|
+| CT-043 | WHEN a supported inline component contains reusable definitions, THE generator SHALL hoist them with deterministic injective owned names, preserving actual types and permitting real TypeScript compilation without changing canonical source. | `tests/contracts/test_contract_codegen.py::test_contract_normalization_conformance` |
+| CT-044 | WHEN external direct definitions are loaded, THE generator SHALL preserve their legacy global names, equivalent sharing, output ordering and incompatible-collision refusal. | `tests/contracts/test_contract_codegen.py::test_contract_normalization_conformance` |
+| CT-045 | WHEN references are forward, escaped, nested or structurally recursive, THE normalizer SHALL resolve the original source scope, emit valid UTF-8/percent-encoded URI fragments whose decoded targets and normalization roundtrip are preserved, and preserve literal annotations and property names. | `tests/contracts/test_contract_codegen.py::test_contract_normalization_conformance` |
+| CT-046 | IF a reference, scope, alias cycle or name collision is unsupported or inconsistent, THEN generation SHALL refuse before changing its target, without network resolution or a fallback schema. | `tests/adversarial/test_contract_normalization.py::test_adversarial_cli_refusals_preserve_existing_target` |
 | CT-001 | THE pipeline SHALL write every document (index, manifest, trace) valid against its schema file, in a fresh bake and in the committed one. | `tests/contracts/test_documents.py::test_manifests_validate` |
 | CT-002 | THE provider tree SHALL satisfy the same schemas and cross-field rules as the bake. | `tests/contracts/test_documents.py::test_fixture_tree_validates` |
 | CT-003 | IF a document drifts from its schema (an extra key, a missing key, a wrong type), THEN THE contract tests SHALL fail. | `tests/contracts/test_documents.py::test_adversarial_drifted_documents_are_rejected` |

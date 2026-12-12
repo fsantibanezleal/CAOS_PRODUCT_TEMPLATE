@@ -6,9 +6,13 @@ All notable changes to this template. Versions are X.XX.XXX; VERSION is the sing
 
 ### Fixed
 
+- Normalize supported inline and nested contract definitions before actual type generation, preserving legacy external names/sharing and refusing unsupported scope, dangling pointers or collisions before target writes (issue221, CT-043--046). Source JSON remains canonical; real producer/compiler controls cover recursive types and escaped references. Emitted URI fragments encode literal percent and UTF-8 after JSON Pointer escaping, preserving exact targets and normalization roundtrip for root names and property tails.
+
 - Preserve exact ordinary root requirement-manifest inputs in notebook check copies, with complete name/redirect/file admission before writes and explicit refusal of destination hard links (issue219, NB-095). Source-bound lessons retain their provenance; in-place, absence, fresh-kernel, output-freshness and temporary-root behavior remain unchanged.
 
 ### Changed
+
+- For products: adopt `gen-contract-types.mjs`, the new `normalize-contract-document.mjs`, its owning Node test and the contract-feature documentation verbatim. `frontend/package.json` is product-owned: add `scripts/normalize-contract-document.test.mjs` to the serial Node part of the existing test command while retaining product-specific tests. Regenerate actual contract types, then run currency, TypeScript/build and full unit controls; do not copy this template's example schemas or generated types into a product.
 
 - `check_version_coherence.py` admits an `## [Unreleased]` entry above the released version between releases, and refuses
   it on main (`GITHUB_REF`) or with `--release`. VERSION and the baked documents now move only with the release bake: a
