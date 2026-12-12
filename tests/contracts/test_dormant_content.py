@@ -1030,3 +1030,94 @@ def test_identical_schema_sources_under_different_roots_have_identical_metadata(
         assert left_document == right_document
         encoded = json.dumps(left_document)
         assert str(tmp_path) not in encoded and "authored-schemas" not in encoded
+
+
+def numeric_dialect_registry(tmp_path, boundary, integer_rule=None):
+    """Actual local root, nested-resource or reference-resource admission."""
+    from copy import deepcopy
+    from app.services.contracts import SchemaBinding, SchemaRegistry
+    dialect = "https://json-schema.org/draft/2020-12/schema"
+    numeric = {"$schema": dialect, "$id": "https://numeric.invalid/inner", "type": "object",
+               "required": ["n", "i"], "additionalProperties": False, "properties": {
+                   "n": {"type": "number"}, "i": deepcopy(integer_rule or {"type": "integer"})}}
+    path = tmp_path / "numeric.json"
+    bindings = {}
+    if boundary == "root":
+        schema = numeric
+    else:
+        schema = {"$id": "https://numeric.invalid/root", "type": "object", "required": ["payload"],
+                  "additionalProperties": False, "properties": {"payload": numeric}}
+        if boundary == "ref":
+            referred = tmp_path / "referred.json"
+            write_json(referred, numeric)
+            schema["properties"]["payload"] = {"$ref": numeric["$id"]}
+            bindings["referred"] = SchemaBinding(referred, "NumericReferenced")
+    write_json(path, schema)
+    bindings.update(dict.fromkeys(("index", "manifest", "artifact", "readiness"), SchemaBinding(path, "NumericFixture")))
+    return SchemaRegistry(bindings)
+
+
+def numeric_dialect_value(boundary, integer, number=1e300):
+    value = {"n": number, "i": integer}
+    return value if boundary == "root" else {"payload": value}
+
+
+@pytest.mark.parametrize("boundary", ["root", "nested", "ref"])
+@pytest.mark.parametrize("unsafe", [9007199254740992.0, 1e300])
+def test_explicit_dialect_integer_fields_refuse_unsafe_floats(tmp_path, boundary, unsafe):
+    from app.services.contracts import Unavailable
+    registry = numeric_dialect_registry(tmp_path, boundary)
+    with pytest.raises(Unavailable):
+        registry.validate("artifact", numeric_dialect_value(boundary, unsafe))
+
+
+@pytest.mark.parametrize("boundary", ["root", "nested", "ref"])
+def test_explicit_dialect_keeps_finite_number_and_safe_integer_positives(tmp_path, boundary):
+    from app.services.contracts import Unavailable
+    registry = numeric_dialect_registry(tmp_path, boundary)
+    for number in (9007199254740992.0, 1e300):
+        registry.validate("artifact", numeric_dialect_value(boundary, 1.0, number))
+    with pytest.raises(Unavailable):
+        registry.validate("artifact", numeric_dialect_value(boundary, True))
+
+
+@pytest.mark.parametrize("boundary", ["root", "nested", "ref"])
+@pytest.mark.parametrize("rule,positive", [
+    ({"type": ["integer", "null"]}, None),
+    ({"anyOf": [{"type": "integer"}, {"type": "string"}]}, "valid"),
+    ({"oneOf": [{"type": "integer"}, {"type": "string"}]}, "valid"),
+    ({"allOf": [{"type": "integer"}, {"minimum": 0}]}, 1.0),
+])
+def test_explicit_dialect_integer_only_unions_and_combinators_keep_policy(tmp_path, boundary, rule, positive):
+    from app.services.contracts import Unavailable
+    registry = numeric_dialect_registry(tmp_path, boundary, rule)
+    registry.validate("artifact", numeric_dialect_value(boundary, positive))
+    with pytest.raises(Unavailable):
+        registry.validate("artifact", numeric_dialect_value(boundary, 9007199254740992.0))
+
+
+@pytest.mark.parametrize("boundary", ["root", "nested", "ref"])
+@pytest.mark.parametrize("rule", [
+    {"type": ["integer", "number"]},
+    {"not": {"type": "integer"}},
+    {"if": {"type": "integer"}, "then": {"maximum": 10}, "else": {"type": "number"}},
+])
+def test_explicit_dialect_generic_number_negation_and_conditionals_keep_policy(tmp_path, boundary, rule):
+    registry = numeric_dialect_registry(tmp_path, boundary, rule)
+    for number in (9007199254740992.0, 1e300):
+        registry.validate("artifact", numeric_dialect_value(boundary, number, number))
+
+
+def test_metadata_integer_policy_matches_actual_implicit_runtime(tmp_path):
+    from app.services.contracts import Unavailable
+    registry = foundation_registry(tmp_path, {"type": "object", "properties": {
+        "i": {"type": "integer"}, "n": {"type": "number"}}, "required": ["i", "n"]})
+    components = registry.openapi_components()
+    validator = metadata_validator({"components": {"schemas": components}}, "AuthoredFixture")
+    valid = {"i": 1.0, "n": 1e300}
+    registry.validate("artifact", valid)
+    assert list(validator.iter_errors(valid)) == []
+    unsafe = {"i": 9007199254740992.0, "n": 1e300}
+    with pytest.raises(Unavailable):
+        registry.validate("artifact", unsafe)
+    assert list(validator.iter_errors(unsafe)), "metadata must express the actual safe-integer field policy"
