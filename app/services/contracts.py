@@ -15,7 +15,6 @@ from typing import Protocol, runtime_checkable
 from urllib.parse import quote, urldefrag, urljoin
 
 from jsonschema import Draft202012Validator, FormatChecker
-from jsonschema.validators import extend
 from referencing import Registry, Resource
 from referencing.exceptions import NoSuchResource
 from referencing.jsonschema import DRAFT202012
@@ -23,6 +22,7 @@ from referencing.jsonschema import DRAFT202012
 MAX_INTEGER = 9007199254740991
 MAX_DOCUMENT_BYTES = 20 * 1024 * 1024
 ROLES = frozenset(("index", "manifest", "artifact", "readiness"))
+DIALECT = "https://json-schema.org/draft/2020-12/schema"
 
 
 class ConfigurationError(ValueError):
@@ -215,13 +215,37 @@ def decode_json(raw: bytes, *, depth: int = 128) -> object:
         raise Unavailable("json") from exc
 
 
-def _safe_integer(_checker, value) -> bool:
-    if type(value) is int:
-        return abs(value) <= MAX_INTEGER
-    return type(value) is float and math.isfinite(value) and value.is_integer() and abs(value) <= MAX_INTEGER
+def _check_dialect(schema) -> None:
+    if isinstance(schema, dict) and schema.get("$schema", DIALECT) not in (DIALECT, DIALECT + "#"):
+        raise ConfigurationError("Only the JSON Schema2020-12 dialect is supported")
 
 
-SafeValidator = extend(Draft202012Validator, type_checker=Draft202012Validator.TYPE_CHECKER.redefine("integer", _safe_integer))
+def _effective_schema(resource) -> dict:
+    """Refine actual integer schema nodes without moving original locations."""
+    nodes = set()
+
+    def mark(member):
+        if isinstance(member.contents, dict):
+            nodes.add(id(member.contents))
+        for child in member.subresources():
+            mark(child)
+
+    mark(resource)
+
+    def derive(node):
+        if isinstance(node, list):
+            return [derive(child) for child in node]
+        if not isinstance(node, dict):
+            return node
+        result = {key: derive(value) for key, value in node.items()}
+        if id(node) in nodes:
+            types = node.get("type", ())
+            types = (types,) if isinstance(types, str) else types
+            if "integer" in types and "number" not in types:
+                result.setdefault("allOf", []).append({"minimum": -MAX_INTEGER, "maximum": MAX_INTEGER})
+        return result
+
+    return derive(resource.contents)
 
 
 def _deny_retrieval(uri: str):
@@ -257,6 +281,7 @@ class SchemaRegistry:
                 schema = decode_json(raw)
                 if type(schema) is not dict:
                     raise ConfigurationError("Schema must be an object")
+                _check_dialect(schema)
                 Draft202012Validator.check_schema(schema)
                 if binding.component in components and components[binding.component] != schema:
                     raise ConfigurationError("Conflicting schema component")
@@ -271,6 +296,7 @@ class SchemaRegistry:
                 self._resources[key] = resource
 
             def register_children(resource, base):
+                _check_dialect(resource.contents)
                 identity = resource.id()
                 base = urljoin(base, identity) if identity is not None else base
                 if identity is not None:
@@ -297,9 +323,23 @@ class SchemaRegistry:
 
             for key, resource in self._resources.items():
                 verify_references(resource, self._uris[key])
+
+            # Original contents determine identity admission before any policy
+            # refinement. Keep their source views, then build a separate local
+            # effective graph for both validation and exported metadata.
+            self._effective_schemas = {key: _effective_schema(resource) for key, resource in self._resources.items()}
+            self._resources = {key: Resource.from_contents(schema, default_specification=DRAFT202012)
+                               for key, schema in self._effective_schemas.items()}
+            resources = {}
+            for key, resource in self._resources.items():
+                register(self._uris[key], resource)
+                register_children(resource, self._uris[key])
+            registry = Registry(retrieve=_deny_retrieval).with_resources(resources.items())
+            self._registry = registry
+            for key, resource in self._resources.items():
                 identity = resource.id()
                 entry_uri = urljoin(self._uris[key], identity) if identity is not None else self._uris[key]
-                self._validators[key] = SafeValidator(
+                self._validators[key] = Draft202012Validator(
                     {"$ref": entry_uri}, registry=registry, format_checker=FormatChecker(),
                 )
         except ConfigurationError:
@@ -403,4 +443,4 @@ class SchemaRegistry:
             return result
 
         return {self.bindings[key].component: render(schema)
-                for key, schema in self._schemas.items()}
+                for key, schema in self._effective_schemas.items()}

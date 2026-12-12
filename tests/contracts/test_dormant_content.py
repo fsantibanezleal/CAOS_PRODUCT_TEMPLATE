@@ -1121,3 +1121,103 @@ def test_metadata_integer_policy_matches_actual_implicit_runtime(tmp_path):
     with pytest.raises(Unavailable):
         registry.validate("artifact", unsafe)
     assert list(validator.iter_errors(unsafe)), "metadata must express the actual safe-integer field policy"
+
+
+@pytest.mark.parametrize("boundary", ["root", "nested", "ref"])
+def test_integer_dialect_both_safe_boundaries_and_adjacent_unsafe_floats(tmp_path, boundary):
+    from app.services.contracts import MAX_INTEGER, Unavailable
+    registry = numeric_dialect_registry(tmp_path, boundary)
+    for safe in (-MAX_INTEGER, MAX_INTEGER, -float(MAX_INTEGER), float(MAX_INTEGER), -0.0, 1.0):
+        registry.validate("artifact", numeric_dialect_value(boundary, safe))
+    for unsafe in (-9007199254740992.0, 9007199254740992.0, -1e300, 1e300):
+        with pytest.raises(Unavailable):
+            registry.validate("artifact", numeric_dialect_value(boundary, unsafe))
+
+
+@pytest.mark.parametrize("boundary", ["root", "nested", "ref"])
+@pytest.mark.parametrize("rule,accepts_unsafe", [
+    ({"type": "integer"}, False),
+    ({"type": ["integer", "null"]}, False),
+    ({"type": ["integer", "number"]}, True),
+    ({"not": {"type": "integer"}}, True),
+    ({"if": {"type": "integer"}, "then": {"maximum": 10}, "else": {"type": "number"}}, True),
+])
+def test_effective_metadata_integer_union_not_and_if_match_policy(tmp_path, boundary, rule, accepts_unsafe):
+    from app.services.contracts import Unavailable
+    registry = numeric_dialect_registry(tmp_path, boundary, rule)
+    validator = metadata_validator({"components": {"schemas": registry.openapi_components()}}, "NumericFixture")
+    for number in (-9007199254740992.0, 9007199254740992.0, -1e300, 1e300):
+        value = numeric_dialect_value(boundary, number)
+        if accepts_unsafe:
+            registry.validate("artifact", value)
+            assert list(validator.iter_errors(value)) == []
+        else:
+            with pytest.raises(Unavailable):
+                registry.validate("artifact", value)
+            assert list(validator.iter_errors(value))
+
+
+def declared_dialect_registry(tmp_path, boundary, dialect):
+    from app.services.contracts import SchemaRegistry
+    initial = numeric_dialect_registry(tmp_path, boundary)
+    path = initial.bindings["referred" if boundary == "ref" else "artifact"].path
+    schema = read_json(path)
+    node = schema["properties"]["payload"] if boundary == "nested" else schema
+    if dialect is None:
+        del node["$schema"]
+    else:
+        node["$schema"] = dialect
+    write_json(path, schema)
+    return SchemaRegistry(initial.bindings)
+
+
+@pytest.mark.parametrize("boundary", ["root", "nested", "ref"])
+@pytest.mark.parametrize("dialect", [None, "https://json-schema.org/draft/2020-12/schema",
+                                     "https://json-schema.org/draft/2020-12/schema#"])
+def test_only_default_or_exact_2020_dialects_are_accepted(tmp_path, boundary, dialect):
+    from app.services.contracts import Unavailable
+    registry = declared_dialect_registry(tmp_path, boundary, dialect)
+    registry.validate("artifact", numeric_dialect_value(boundary, 1.0))
+    with pytest.raises(Unavailable):
+        registry.validate("artifact", numeric_dialect_value(boundary, 9007199254740992.0))
+
+
+@pytest.mark.parametrize("boundary", ["root", "nested", "ref"])
+@pytest.mark.parametrize("dialect", [
+    "http://json-schema.org/draft-07/schema#", "https://json-schema.org/draft/2019-09/schema",
+    "https://json-schema.org/draft/2020-12/schema##", "https://json-schema.org/draft/2020-12/schema#anchor",
+    "https://unregistered.invalid/dialect",
+])
+def test_other_declared_dialects_refuse_construction(tmp_path, boundary, dialect):
+    from app.services.contracts import ConfigurationError
+    with pytest.raises(ConfigurationError):
+        declared_dialect_registry(tmp_path, boundary, dialect)
+
+
+def test_effective_facets_keep_raw_views_literal_data_and_existing_pointer_indices(tmp_path):
+    from copy import deepcopy
+    from app.services.contracts import MAX_INTEGER, Unavailable
+    literal = {"$schema": "https://literal.invalid/not-a-dialect", "$id": "literal", "$ref": "literal",
+               "type": "integer", "allOf": [{"type": "integer"}]}
+    schema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object", "$defs": {
+        "bounded": {"type": "integer", "allOf": [{"minimum": 0}, {"maximum": 10}]}},
+        "properties": {"i": {"$ref": "#/$defs/bounded"}, "oldPointer": {"$ref": "#/$defs/bounded/allOf/1"},
+                       "literal": {"const": literal}}, "required": ["i", "oldPointer", "literal"]}
+    original = deepcopy(schema)
+    registry = foundation_registry(tmp_path, schema)
+    source_raw = (tmp_path / "authored.schema.json").read_bytes()
+    assert registry.schema("artifact") == original
+    view = registry.schema("artifact")
+    view["$defs"]["bounded"]["type"] = "number"
+    assert registry.schema("artifact") == original
+    value = {"i": 3.0, "oldPointer": 2.5, "literal": literal}
+    registry.validate("artifact", value)
+    with pytest.raises(Unavailable):
+        registry.validate("artifact", {**value, "oldPointer": 11})
+    metadata = registry.openapi_components()
+    bounded = metadata["AuthoredFixture"]["$defs"]["bounded"]
+    assert bounded["allOf"][:2] == original["$defs"]["bounded"]["allOf"]
+    assert bounded["allOf"][2:] == [{"minimum": -MAX_INTEGER, "maximum": MAX_INTEGER}]
+    assert metadata["AuthoredFixture"]["properties"]["literal"]["const"] == literal
+    assert (tmp_path / "authored.schema.json").read_bytes() == source_raw
+    assert list(metadata_validator({"components": {"schemas": metadata}}, "AuthoredFixture").iter_errors(value)) == []
