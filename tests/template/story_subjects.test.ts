@@ -13,6 +13,11 @@ const { servePages } = require('@fasl-work/caos-app-shell/serve');
 const output = resolve(process.argv[2]);
 const baseline = process.argv.includes('--baseline');
 const critical = process.argv.includes('--critical');
+const choice = name => process.argv.find(value => value.startsWith(`--${name}=`))?.slice(name.length + 3);
+const widths = choice('width') ? [Number(choice('width'))] : baseline || critical ? [390] : [390, 768, 1280];
+const languages = choice('lang') ? [choice('lang')] : baseline ? ['en'] : critical ? ['en'] : ['en', 'es'];
+const themes = choice('theme') ? [choice('theme')] : baseline ? ['light'] : ['light', 'dark'];
+const cases = choice('case') ? [choice('case')] : baseline ? ['EX02_epidemic'] : critical ? ['EX02_epidemic', 'EX01_subcritical', 'CTRL_degenerate'] : ['EX02_epidemic', 'EX01_subcritical', 'CTRL_degenerate', 'EX03_fast_burn', 'EX04_slow_spread'];
 await mkdir(output, { recursive: true });
 
 // Independently evaluate the documented quarter-day recurrence, not the production simulator.
@@ -132,15 +137,36 @@ async function measure(page, specs, context) {
   return { context, records, semantic, layout, problems };
 }
 async function stablePositive(page, specs, context) {
+  const initial = await measure(page, specs, context);
+  assert.deepEqual(initial.problems, [], `Positive scene must be semantically valid before settling: ${JSON.stringify(initial.problems)}`);
   const started = Date.now(); let consecutive = 0, previous = null, last;
   while (Date.now() - started < 5000) {
-    await page.evaluate(() => new Promise(requestAnimationFrame));
-    last = await measure(page, specs, context);
-    const geometry = last.layout.cards.flatMap(card => [card.left, card.top, card.width, card.height]);
+    const frame = await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => {
+      const cards = [...document.querySelectorAll('[data-caos-callout]')].map(node => {
+        const rect = node.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        return { id: node.getAttribute('data-caos-callout'), left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom,
+          width: rect.width, height: rect.height, visible: rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none' };
+      });
+      const drawing = document.querySelector('.template-story-card')?.getBoundingClientRect();
+      const overlaps = cards.flatMap((card, i) => cards.slice(i + 1).filter(other =>
+        Math.min(card.right, other.right) - Math.max(card.left, other.left) > .5 &&
+        Math.min(card.bottom, other.bottom) - Math.max(card.top, other.top) > .5).map(other => [card.id, other.id]));
+      return resolve({ status: document.querySelector('[data-story-annotations]')?.getAttribute('data-story-annotations'), cards,
+        drawing: drawing ? { top: drawing.top, bottom: drawing.bottom, left: drawing.left, right: drawing.right } : null, overlaps });
+    })));
+    const geometry = frame.cards.flatMap(card => [card.left, card.top, card.width, card.height]);
     const unchanged = previous && geometry.length === previous.length && geometry.every((value, i) => Math.abs(value - previous[i]) <= .1);
-    consecutive = !last.problems.length && unchanged ? consecutive + 1 : 0;
+    const frameValid = frame.status === 'ready' && frame.cards.length === 3 && frame.cards.every(card => card.visible) &&
+      frame.drawing && !frame.overlaps.length && frame.cards.every(card => card.bottom <= frame.drawing.top + .5);
+    consecutive = frameValid && unchanged ? consecutive + 1 : 0;
     previous = geometry;
-    if (consecutive >= 30) return { ...last, stability: { consecutive_frames: consecutive, elapsed_ms: Date.now() - started, bound_ms: 5000, geometry_tolerance_css_px: .1 } };
+    last = frame;
+    if (consecutive >= 30) {
+      const settled = await measure(page, specs, context);
+      assert.deepEqual(settled.problems, [], `Positive scene must remain semantically valid after settling: ${JSON.stringify(settled.problems)}`);
+      return { ...settled, stability: { consecutive_frames: consecutive, elapsed_ms: Date.now() - started, bound_ms: 5000, geometry_tolerance_css_px: .1, sampled_status: frame.status } };
+    }
   }
   throw new Error(`Positive scene did not remain ready/clear/stable within5seconds: ${JSON.stringify(last)}`);
 }
@@ -151,7 +177,7 @@ const server = await servePages(join(root, 'frontend/dist'), '/', 0);
 let browser;
 try {
   browser = await chromium.launch({ headless: true, args: ['--no-proxy-server'] });
-  for (const width of baseline || critical ? [390] : [390, 768, 1280]) for (const lang of baseline || critical ? ['en'] : ['en', 'es']) for (const theme of baseline ? ['light'] : ['light', 'dark']) for (const caseId of baseline ? ['EX02_epidemic'] : critical ? ['EX02_epidemic', 'EX01_subcritical', 'CTRL_degenerate'] : ['EX02_epidemic', 'EX01_subcritical', 'CTRL_degenerate', 'EX03_fast_burn', 'EX04_slow_spread']) {
+  for (const width of widths) for (const lang of languages) for (const theme of themes) for (const caseId of cases) {
     const p = JSON.parse(await readFile(join(root, `data/derived/manifests/${caseId}.json`), 'utf8')).params, run = reference(p);
     console.log('Story subject profile', JSON.stringify({ width, lang, theme, caseId }));
     const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 1024 } });
@@ -279,7 +305,8 @@ try {
     await page.close();
   }
   await writeFile(join(output, 'measurements.json'), JSON.stringify({ results, controls, captures }, null, 2));
-  if (!baseline) assert.equal(controls.length, 9, 'all nine semantic fault controls executed');
+  const controlProfileIncluded = !baseline && widths.includes(390) && languages.includes('en') && themes.includes('light') && cases.includes('EX02_epidemic');
+  if (controlProfileIncluded) assert.equal(controls.length, 9, 'all nine semantic fault controls executed');
   const failed = results.filter(r => r.problems.length);
   assert.deepEqual(failed, [], `Scientific subjects: ${JSON.stringify(failed.slice(0, 3))}`);
   console.log(`Story subjects: ${results.length} actual rendered states passed`);
