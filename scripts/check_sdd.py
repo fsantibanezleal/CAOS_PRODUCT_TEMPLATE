@@ -115,7 +115,8 @@ MAX_WORDS = 30
 MIN_PARAGRAPH_WORDS = 25
 EQUATION = re.compile(r"\$|\\\(|\\\[|\\[a-zA-Z]+")
 INLINE_CITATIONS = (re.compile(r"\(\s*Source", re.I), re.compile(r"\[\d+\]"), re.compile(r"\(\s*ECB"), re.compile(r"\(\w[^()]*\d{4}\)"))
-FILE_CITATIONS = (re.compile(r"\bfile\s*\d", re.I), re.compile(r"\barchivo\s*\d", re.I), re.compile(r"\.pdf\b", re.I), re.compile(r"\bPublished on\b", re.I))
+FILE_CITATIONS = (re.compile(r"\bfile\s*\d", re.I), re.compile(r"\barchivo\s*\d", re.I), re.compile(r"\.pdf\b", re.I), re.compile(r"\bPublished on\b", re.I),
+                  re.compile(r"^(?!https?://)[^\s<>]+\.(?:md|rst|txt|csv|tsv|json|ya?ml|ipynb|tex|bib|cff|py|r|rmd|jl|rs|go|c|cpp|h|[cm]?[jt]sx?|html?|svg|png|jpe?g|webp|zip|tar|gz|toml|ini|cfg|log|xlsx?|docx?|pptx?)[.,;:!?]?$", re.I))
 PROMOTIONAL = tuple(re.compile(p, re.I) for p in (
     r"\bour\s+clients?\b", r"\bnuestros?\s+clientes?\b", r"\bcontact\s+us\b", r"\bcontáctenos\b", r"\bbuy\b", r"\bcomprar\b",
     r"\bprices?\b", r"\bprecios?\b", r"\boffers?\b", r"\bofertas?\b"))
@@ -428,7 +429,7 @@ def source_text_problems(text: str, max_sentences: int | None = None) -> list[st
     for rx in FILE_CITATIONS:
         if rx.pattern.startswith(r"\.pdf") and written:
             continue
-        m = rx.search(text)
+        m = rx.search(text.strip())
         if m:
             out.append(f'cites a file name or number in place of the link ("{m.group(0)}"); give the publication as the title and its https link as the url')
     return out
