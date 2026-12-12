@@ -6,6 +6,8 @@ All notable changes to this template. Versions are X.XX.XXX; VERSION is the sing
 
 ### Changed
 
+- Adopt shared shell 0.26.5 exactly and rerun the complete template gate against the packed shell candidate. This carries the measured callout layout corrections and keeps the example on the supported patched Router 8.5.4 baseline. Release acceptance remains pending until the shell package is published and the clean installed-package gate and rendered phone/tablet/desktop matrix pass on that exact registry package.
+
 - `check_version_coherence.py` admits an `## [Unreleased]` entry above the released version between releases, and refuses
   it on main (`GITHUB_REF`) or with `--release`. VERSION and the baked documents now move only with the release bake: a
   version bumped early marked every baked document stale and turned develop red until the release.
@@ -20,14 +22,14 @@ All notable changes to this template. Versions are X.XX.XXX; VERSION is the sing
 - Treat explicit raw numerical buffer formats as binary even when their bytes decode as UTF-8, while preserving corrupted-text and decoded-notebook control refusals (issue195).
 - Validate all declared index, manifest and artifact paths and their physical source/destination containment before removing or copying the public data overlay (issue188). Invalid declarations preserve the previous overlay and never invoke the product hook. Portable Unicode aliases, reserved Windows names, file/parent collisions, escaping links and overlapping provider/output roots refuse. Valid partial bakes, refused cases, variant artifacts and exact repeats retain their interfaces; admitted in-root links copy regular file bytes. This preflight does not claim transaction protection against concurrent filesystem mutation or executable hook behavior.
 - Test malformed executive illustrations at the product's actually declared filename, including an alternate name; keep the template example's authorship/source-count assertions in template-only tests (issue183). Production executive schema/guard requirements are unchanged.
-- Update the scoped contract-generator minimatch override to11.0.10 with the strict adapter and the declarative router to8.5.3. Match the Node22.x support floor to22.22.0 while preserving24.x and>=26 lanes (issue192). Vendor byte protections, shell0.26.4 and scientific inputs/models remain unchanged.
+- Update the scoped contract-generator minimatch override to11.0.10 with the strict adapter and the declarative router to8.5.4. Match the Node22.x support floor to22.22.0 while preserving24.x and>=26 lanes (issue192). Vendor byte protections and scientific inputs/models remain unchanged.
 
 ### Adoption
 
 - Adopt the notebook-depth and content guards with their regressions. Products with additional authoritative catalogs declare `contract_catalogs` including the default catalog and provide one canonical contract inventory per additional catalog; all IDs must have bilingual teaching coverage. Existing single-catalog consumers remain strict.
 - Adopt both shared copier scripts, the new verbatim copy-boundary frontend test and portable executive guard tests together. Template-only example tests stay in the template. Run actual consumer artifact, partial/refusal/variant, copied-byte, executive and browser gates. A product hook cannot substitute for the pre-copy boundary.
 - Adopt the manifest/lock, strict codegen adapter/tests, bootstrap/runtime support documentation and actual SDD versions together. Run a clean install, contract generation/currency controls, unit/build checks and the complete installed-shell browser gate on each consumer.
-- Continue pinning shared shell0.26.4 exactly. No shell capability or product scientific method changes in this patch.
+- Pin shared shell0.26.5 exactly and use the patched Router8.5.4 baseline. No product scientific method changes in this patch.
 
 ## [0.15.017] - 2026-11-30
 
