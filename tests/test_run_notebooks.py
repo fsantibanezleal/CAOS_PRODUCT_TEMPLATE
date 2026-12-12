@@ -84,6 +84,143 @@ def under(root: Path, paths: list[Path]) -> bool:
     return bool(paths) and all(root.resolve() in p.resolve().parents for p in paths)
 
 
+def test_nb095_root_manifests_keep_exact_names_bytes_and_source(product, tmp_path, monkeypatch):
+    manifests = {"requirements.txt": b"numpy==2.4.6\r\n", "requirements-dev.txt": b"-r requirements.txt\n",
+                 "requirements-ci.txt": b"# Exact source bytes, no installation\n"}
+    for name, raw in manifests.items():
+        (product / name).write_bytes(raw)
+    (product / "notes.txt").write_bytes(b"not a manifest")
+    (product / "REQUIREMENTS-extra.TXT").write_bytes(b"case-sensitive exclusion")
+    before = {p.relative_to(product).as_posix(): p.read_bytes() for p in product.rglob("*") if p.is_file()}
+    seen = []
+
+    def execute(src, dest):
+        work = src.parents[3]
+        seen.append({name: (work/name).read_bytes() for name in manifests if (work/name).is_file()})
+        assert not (work/"notes.txt").exists()
+        assert not (work/"REQUIREMENTS-extra.TXT").exists()
+        dest.write_bytes((product/REL).read_bytes())
+        return None
+
+    monkeypatch.setattr(RUNNER, "execute", execute)
+    temp = tmp_path/"owned-check"
+    assert run(monkeypatch, "--check", "--tmp", str(temp)) == 0
+    assert seen == [manifests]
+    assert list(temp.iterdir()) == []
+    assert before == {p.relative_to(product).as_posix(): p.read_bytes() for p in product.rglob("*") if p.is_file()}
+
+
+def test_nb095_absent_manifests_and_in_place_execution_are_compatible(product, tmp_path, monkeypatch):
+    paths = stand_in(monkeypatch, product)
+    assert run(monkeypatch, "--check", "--tmp", str(tmp_path/"owned-check")) == 0
+    assert paths
+    paths.clear()
+    (product/"requirements-broken.txt").mkdir()
+    assert run(monkeypatch) == 0
+    assert paths == [product/REL, product/REL]
+
+
+@pytest.mark.parametrize("kind", ["directory", "redirect-predicate", "copy-failure"])
+def test_adversarial_nb095_bad_manifest_refuses_before_execution(product, tmp_path, monkeypatch, capsys, kind):
+    manifest = product/"requirements-dev.txt"
+    if kind == "directory":
+        manifest.mkdir()
+    else:
+        manifest.write_bytes(b"pytest==9.1.1\n")
+    if kind == "redirect-predicate":
+        original = Path.is_symlink
+        monkeypatch.setattr(Path, "is_symlink", lambda self: self == manifest or original(self))
+    elif kind == "copy-failure":
+        original = RUNNER.shutil.copy2
+
+        def copy(source, destination, *args, **kwargs):
+            if Path(source) == manifest:
+                raise PermissionError("Public injected manifest read failure")
+            return original(source, destination, *args, **kwargs)
+
+        monkeypatch.setattr(RUNNER.shutil, "copy2", copy)
+    paths = stand_in(monkeypatch, product)
+    temp = tmp_path/"owned-check"
+    assert run(monkeypatch, "--check", "--tmp", str(temp)) == 1
+    assert paths == []
+    assert "input snapshot" in capsys.readouterr().out
+    assert list(temp.iterdir()) == []
+
+
+def test_adversarial_nb095_native_source_symlink_is_refused(product, tmp_path, monkeypatch, capsys):
+    target = tmp_path/"owned-source.txt"
+    target.write_bytes(b"public fixture\n")
+    link = product/"requirements-dev.txt"
+    try:
+        link.symlink_to(target)
+    except OSError as error:
+        pytest.skip(f"Native file symlink creation unavailable: {error.winerror if hasattr(error, 'winerror') else error.errno}")
+    paths = stand_in(monkeypatch, product)
+    temp = tmp_path/"owned-check"
+    assert run(monkeypatch, "--check", "--tmp", str(temp)) == 1
+    assert paths == []
+    assert "input snapshot" in capsys.readouterr().out
+    assert target.read_bytes() == b"public fixture\n"
+    assert list(temp.iterdir()) == []
+
+
+@pytest.mark.parametrize("kind", ["orphan", "case-alias", "hardlink", "directory", "work-file", "work-junction"])
+def test_adversarial_nb095_later_snapshot_refuses_bad_destination_without_outside_writes(product, tmp_path, monkeypatch, capsys, kind):
+    import os
+    import subprocess
+
+    if kind == "work-junction" and sys.platform != "win32":
+        pytest.skip("The native junction control is Windows-specific")
+    (product/"requirements-dev.txt").write_bytes(b"source requirements\n")
+    second = REL.with_name("02-note.ipynb")
+    (product/second).write_bytes((product/REL).read_bytes())
+    outside = tmp_path/"owned-outside-fixture"
+    outside.mkdir()
+    (outside/"VERSION").write_bytes(b"outside version sentinel\n")
+    sentinel = outside/"sentinel.txt"
+    sentinel.write_bytes(b"outside manifest sentinel\n")
+    outside_before = {p.name: p.read_bytes() for p in outside.iterdir()}
+    calls = []
+
+    def execute(src, dest):
+        calls.append(src)
+        dest.write_bytes((product/REL).read_bytes())
+        if len(calls) != 1:
+            return None
+        work = src.parents[3]
+        target = work/"requirements-dev.txt"
+        if kind == "orphan":
+            (work/"requirements-orphan.txt").write_bytes(b"stale input")
+        elif kind in {"hardlink", "directory", "case-alias"}:
+            if target.exists():
+                target.unlink()
+            if kind == "hardlink":
+                os.link(sentinel, target)
+            elif kind == "directory":
+                target.mkdir()
+            else:
+                (work/"REQUIREMENTS-dev.txt").write_bytes(b"wrong actual basename")
+        else:
+            moved = work.with_name("previous-ordinary-copy")
+            assert work.resolve().is_relative_to(work.parent.resolve())
+            assert moved.resolve().is_relative_to(work.parent.resolve())
+            work.rename(moved)
+            if kind == "work-file":
+                work.write_bytes(b"not a work directory")
+            else:
+                result = subprocess.run(["cmd", "/c", "mklink", "/J", str(work), str(outside)], capture_output=True)
+                assert result.returncode == 0, "Native owned junction creation must succeed for this control"
+        return None
+
+    monkeypatch.setattr(RUNNER, "execute", execute)
+    temp = tmp_path/"owned-check"
+    assert run(monkeypatch, "--check", "--tmp", str(temp)) == 1
+    assert len(calls) == 1, "The refused second snapshot must never reach its kernel"
+    assert "input snapshot" in capsys.readouterr().out
+    assert outside_before == {p.name: p.read_bytes() for p in outside.iterdir()}
+    assert list(temp.iterdir()) == []
+
+
 def test_adversarial_check_without_a_temp_root_stops_with_exit_2(product: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
     paths = stand_in(monkeypatch, product)
     assert run(monkeypatch, "--check") == 2
