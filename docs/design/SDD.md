@@ -161,7 +161,7 @@ resolves it to. The runtimes are Python 3.12 (CI; the device's venv may be newer
 | build | @types/react | 19.3.0 | types of React | none |
 | build | @types/react-dom | 19.3.0 | types of React DOM | none |
 | tests | vitest | 5.0.3 | the web unit tests | jest, rejected: needs a transform for the vite config |
-| gate | playwright | 1.63.0 | the measured UI gate (`npm run gate`), local only | cypress, rejected: heavier install |
+| gate | playwright | 1.66.0 | the measured UI gate (`npm run gate`), local only; exact validated Chromium160 toolchain | cypress, rejected: heavier install |
 
 ### Shell 0.26.3 adoption
 
