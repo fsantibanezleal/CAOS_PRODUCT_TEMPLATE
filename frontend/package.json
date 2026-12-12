@@ -1,7 +1,7 @@
 {
   "name": "caos-product-frontend",
   "private": true,
-  "version": "0.15.18",
+  "version": "0.15.19",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -17,12 +17,12 @@
     "gate": "node scripts/check_story_mode.mjs && node scripts/gate.mjs"
   },
   "dependencies": {
-    "@fasl-work/caos-app-shell": "0.26.4",
+    "@fasl-work/caos-app-shell": "0.26.5",
     "katex": "0.19.1",
     "lucide-react": "^1.52.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
-    "react-router": "^8.5.3",
+    "react-router": "^8.5.4",
     "uplot": "^1.6.32",
     "zustand": "^5.0.15"
   },
