@@ -2,6 +2,14 @@
 
 All notable changes to this template. Versions are X.XX.XXX; VERSION is the single source; every release is tagged.
 
+## [Unreleased]
+
+### Changed
+
+- `check_version_coherence.py` admits an `## [Unreleased]` entry above the released version between releases, and refuses
+  it on main (`GITHUB_REF`) or with `--release`. VERSION and the baked documents now move only with the release bake: a
+  version bumped early marked every baked document stale and turned develop red until the release.
+
 ## [0.15.018] - 2026-12-06
 
 ### Fixed

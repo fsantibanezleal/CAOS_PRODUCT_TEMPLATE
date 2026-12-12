@@ -397,6 +397,33 @@ def test_version_guard_reads_code_not_history(tmp_path):
     assert "a.py" not in bad.stdout and "a.ts" not in bad.stdout
 
 
+
+def test_an_unreleased_entry_above_the_version_passes_between_releases_and_fails_on_a_release(tmp_path, monkeypatch):
+    """Work merged into develop is written under [Unreleased] above the released version; VERSION moves only with the
+    release bake, so develop stays green. On main or with --release the Unreleased entry fails."""
+    monkeypatch.delenv("GITHUB_REF", raising=False)  # a CI run on main would otherwise make every call a release
+    root = _version_tree(tmp_path)
+    _put(root, "CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n\n- work\n\n## [0.03.000] - 2026-10-07\n")
+    ok = _run("check_version_coherence.py", str(root))
+    assert ok.returncode == 0, ok.stdout
+    rel = _run("check_version_coherence.py", str(root), "--release")
+    assert rel.returncode == 1 and "Unreleased on a release" in rel.stdout, rel.stdout
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
+    main = _run("check_version_coherence.py", str(root))
+    assert main.returncode == 1 and "Unreleased on a release" in main.stdout, main.stdout
+
+
+def test_adversarial_an_unreleased_entry_never_hides_a_wrong_version(tmp_path, monkeypatch):
+    """Below [Unreleased] the first release entry must still be VERSION; an Unreleased entry alone is no release."""
+    monkeypatch.delenv("GITHUB_REF", raising=False)  # a CI run on main would otherwise make every call a release
+    root = _version_tree(tmp_path)
+    _put(root, "CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n\n## [0.02.000] - 2026-10-01\n")
+    bad = _run("check_version_coherence.py", str(root))
+    assert bad.returncode == 1 and "release entry is 0.02.000, not 0.03.000" in bad.stdout, bad.stdout
+    _put(root, "CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n")
+    bad = _run("check_version_coherence.py", str(root))
+    assert bad.returncode == 1 and "release entry is missing" in bad.stdout, bad.stdout
+
 def _web_tree(tmp: Path, pin: str, app_css: str) -> Path:
     root = tmp / "repo"
     shell = "frontend/node_modules/@fasl-work/caos-app-shell"
