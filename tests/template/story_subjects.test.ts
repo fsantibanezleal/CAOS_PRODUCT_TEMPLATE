@@ -174,13 +174,17 @@ async function stablePositive(page, specs, context) {
 test('adversarial: story callouts identify visible subjects and live quantities', async () => {
 const results = [], controls = [], captures = [];
 const server = await servePages(join(root, 'frontend/dist'), '/', 0);
-let browser;
+let browser, browserContext;
 try {
   browser = await chromium.launch({ headless: true, args: ['--no-proxy-server'] });
+  // Reuse one isolated browser context for this sequential matrix. browser.newPage() creates an implicit context each
+  // time; repeated context teardown stalled local document navigation on the shared Windows runner before any response.
+  browserContext = await browser.newContext();
   for (const width of widths) for (const lang of languages) for (const theme of themes) for (const caseId of cases) {
     const p = JSON.parse(await readFile(join(root, `data/derived/manifests/${caseId}.json`), 'utf8')).params, run = reference(p);
     console.log('Story subject profile', JSON.stringify({ width, lang, theme, caseId }));
-    const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 1024 } });
+    const page = await browserContext.newPage();
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1024 });
     const pending = new Set(), networkErrors = [];
     page.on('request', request => pending.add(request.url()));
     page.on('requestfinished', request => pending.delete(request.url()));
@@ -310,5 +314,5 @@ try {
   const failed = results.filter(r => r.problems.length);
   assert.deepEqual(failed, [], `Scientific subjects: ${JSON.stringify(failed.slice(0, 3))}`);
   console.log(`Story subjects: ${results.length} actual rendered states passed`);
-} finally { await browser?.close(); await server.close(); }
+} finally { await browserContext?.close(); await browser?.close(); await server.close(); }
 });
