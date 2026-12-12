@@ -7,6 +7,8 @@ guard `scripts/check_sdd.py` holds every requirement to a gate that exists.
 
 ## Problem and non-goals
 
+Notebook check copies preserve ordinary root dependency manifests with exact names and bytes (NB-095), admitting the complete source/destination set before writes. Redirected work roots, ambiguous or orphan names, non-files and destination hard links refuse before kernel execution. The [root requirement design](features/notebooks/root-requirements.md) specifies the trusted-input boundary, compatibility cases and permanent runner tests; source-bound lessons retain their provenance rather than overriding the base runner.
+
 Problem: show, end to end, how a CAOS product turns cases into committed artifacts, replays them, re-runs them
 live, and proves each step: a pipeline that bakes and checks cases, a web workbench that reads and recomputes
 them, documentation transcribed from sources, and gates that fail when any of it breaks.

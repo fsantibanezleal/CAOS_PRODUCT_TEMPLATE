@@ -4,6 +4,10 @@ All notable changes to this template. Versions are X.XX.XXX; VERSION is the sing
 
 ## [Unreleased]
 
+### Fixed
+
+- Preserve exact ordinary root requirement-manifest inputs in notebook check copies, with complete name/redirect/file admission before writes and explicit refusal of destination hard links (issue219, NB-095). Source-bound lessons retain their provenance; in-place, absence, fresh-kernel, output-freshness and temporary-root behavior remain unchanged.
+
 ### Changed
 
 - `check_version_coherence.py` admits an `## [Unreleased]` entry above the released version between releases, and refuses
