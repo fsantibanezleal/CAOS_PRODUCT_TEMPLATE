@@ -24,8 +24,7 @@ const record = (value) => object(value) && [Object.prototype, null].includes(Obj
 const fail = (message) => { throw new Error('Contract normalization: ' + message); };
 const named = (identity) => '__caos_inline_def__' + Buffer.from(JSON.stringify(identity), 'utf8').toString('hex');
 const SOURCE_BASE = 'https://codegen.invalid/contracts/';
-const stable = (value) => JSON.stringify(value, (_name, child) => object(child)
-  ? Object.fromEntries(Object.keys(child).sort().map((name) => [name, child[name]])) : child);
+const sameAuthority = (left, right) => left.context === right.context && key(left.path) === key(right.path);
 
 function decodeFragment(ref) {
   if (typeof ref !== 'string' || !ref.startsWith('#')) fail('only local schema fragments are supported');
@@ -143,7 +142,7 @@ export function normalizeContractDocument(document, loadExternal, options = {}) 
 
   function registerResource(uri, record) {
     const prior = resources.get(uri);
-    if (prior && stable(prior.node) !== stable(record.node)) fail('conflicting resource alias');
+    if (prior && !sameAuthority(prior, record)) fail('conflicting resource alias');
     if (!prior) resources.set(uri, record);
   }
 
@@ -168,7 +167,7 @@ export function normalizeContractDocument(document, loadExternal, options = {}) 
         const anchor = node[directive];
         if (typeof anchor !== 'string' || !/^[A-Za-z_][-A-Za-z0-9._]*$/u.test(anchor)) fail('invalid source anchor');
         const uri = base + '#' + anchor, prior = anchors.get(uri);
-        if (prior && stable(prior.node) !== stable(node)) fail('conflicting anchor alias');
+        if (prior && !sameAuthority(prior, record)) fail('conflicting anchor alias');
         if (!prior) anchors.set(uri, record);
       }
     }
