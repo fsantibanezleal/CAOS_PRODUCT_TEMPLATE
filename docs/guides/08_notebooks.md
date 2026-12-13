@@ -266,6 +266,8 @@ python scripts/check_readme_areas.py       # the README by areas
   has them (NB-091, NB-092), so a notebook that loads a released model or imports a manuscript's analysis code runs there too.
 - The notebook environment `.venv-notebooks` is never committed; on a device with a venvs root it is a junction to it.
 
+- Check copies also preserve ordinary root `requirements*.txt` inputs with their exact case-sensitive names and bytes (NB-095), so a method can bind the manifest that qualified it. Missing manifests remain optional. Redirected/non-file inputs, orphan or ambiguous destination names, destination hard links and a redirected work root fail before kernel execution; the runner does not repair them or install dependencies. This is a trusted project-input copy, not a security sandbox or an atomic concurrent snapshot. See the [input design](../design/features/notebooks/root-requirements.md).
+
 ## 6. The README by areas
 
 The README's `## Areas` section has one row per area (Web, API, Core pipelines, Packages, Notebooks, Data, Contracts,

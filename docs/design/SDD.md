@@ -7,6 +7,8 @@ guard `scripts/check_sdd.py` holds every requirement to a gate that exists.
 
 ## Problem and non-goals
 
+Notebook check copies preserve ordinary root dependency manifests with exact names and bytes (NB-095), admitting the complete source/destination set before writes. Redirected work roots, ambiguous or orphan names, non-files and destination hard links refuse before kernel execution. The [root requirement design](features/notebooks/root-requirements.md) specifies the trusted-input boundary, compatibility cases and permanent runner tests; source-bound lessons retain their provenance rather than overriding the base runner.
+
 Problem: show, end to end, how a CAOS product turns cases into committed artifacts, replays them, re-runs them
 live, and proves each step: a pipeline that bakes and checks cases, a web workbench that reads and recomputes
 them, documentation transcribed from sources, and gates that fail when any of it breaks.
@@ -66,6 +68,8 @@ the page text of the works was not re-read for this release, only their Crossref
 found" cells restate the reason the example cites each work, not a quotation.
 
 ## Sizing and contracts
+
+The web's generated contract types use a [bounded schema-aware code-generation view](features/contracts/code-generation.md). It preserves direct external-definition compatibility, hoists supported inline/nested definitions with injective owned names, and resolves source-scoped pointers before calling the actual producer. CT-043--046 define semantic, byte-preservation and refusal requirements; the owning Node controls include the real TypeScript compiler. Unsupported resource scopes remain explicit refusals, and no canonical contract JSON is modified.
 
 The design rests on two artifacts of contract-first parallel delivery (ADR-0080): the sizing, kept with the
 coordination records outside the product (for this release: the repositories, components, modules with their owner
@@ -157,7 +161,7 @@ resolves it to. The runtimes are Python 3.12 (CI; the device's venv may be newer
 | build | @types/react | 19.3.0 | types of React | none |
 | build | @types/react-dom | 19.3.0 | types of React DOM | none |
 | tests | vitest | 5.0.3 | the web unit tests | jest, rejected: needs a transform for the vite config |
-| gate | playwright | 1.63.0 | the measured UI gate (`npm run gate`), local only | cypress, rejected: heavier install |
+| gate | playwright | 1.66.0 | the measured UI gate (`npm run gate`), local only; exact validated Chromium160 toolchain | cypress, rejected: heavier install |
 
 ### Shell 0.26.3 adoption
 
