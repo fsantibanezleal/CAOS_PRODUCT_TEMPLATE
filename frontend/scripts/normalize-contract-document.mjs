@@ -44,13 +44,42 @@ function localFile(ref) {
   return result;
 }
 
-export function normalizeContractDocument(document, loadExternal) {
+export function normalizeContractDocument(document, loadExternal, options = {}) {
   if (!object(document) || !object(document.components) || !object(document.components.schemas)) {
     fail('components.schemas must be an object');
   }
   if ('$defs' in document) fail('document-level OpenAPI definitions are unsupported');
   if (document.jsonSchemaDialect && !DIALECTS.has(document.jsonSchemaDialect)) fail('unsupported document dialect');
   const original = document.components.schemas;
+  if (!object(options) || Object.keys(options).some((name) => name !== 'sourceResources')) fail('options must be a closed object');
+  const sourceResources = new Map();
+  if (Object.hasOwn(options, 'sourceResources')) {
+    if (!Array.isArray(options.sourceResources) || !options.sourceResources.length) fail('sourceResources must be a nonempty array');
+    const paths = new Set(), aliases = new Set();
+    for (const descriptor of options.sourceResources) {
+      if (!object(descriptor) || Object.keys(descriptor).sort().join(',') !== 'aliases,component,schema,sourcePath'
+          || typeof descriptor.component !== 'string' || !Object.hasOwn(original, descriptor.component)
+          || sourceResources.has(descriptor.component)
+          || !(typeof descriptor.schema === 'boolean' || object(descriptor.schema))) fail('sourceResources descriptor shape/component/schema is invalid');
+      const { component, sourcePath, schema, aliases: declared } = descriptor;
+      if (typeof sourcePath !== 'string' || !/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.schema\.json$/u.test(sourcePath)
+          || sourcePath.split('/').some((part) => part === '.' || part === '..')
+          || paths.has(sourcePath.toLowerCase())) fail('sourceResources sourcePath is invalid or aliased');
+      if (!object(original[component]) || typeof original[component].$id !== 'string'
+          || !Array.isArray(declared) || !declared.length || !declared.includes(original[component].$id)) fail('sourceResources aliases must include the declared transport identity');
+      for (const alias of declared) {
+        if (typeof alias !== 'string' || !alias || alias.trim() !== alias || aliases.has(alias)) fail('sourceResources aliases are invalid or shared');
+        let uri;
+        try { uri = new URL(alias); } catch { fail('sourceResources aliases must be absolute URI identities'); }
+        if (uri.hash) fail('sourceResources aliases cannot contain a nonempty fragment');
+        aliases.add(alias);
+      }
+      paths.add(sourcePath.toLowerCase());
+      sourceResources.set(component, { component, sourcePath, schema, aliases: [...declared] });
+    }
+    const identified = Object.entries(original).filter(([, schema]) => object(schema) && typeof schema.$id === 'string');
+    if (identified.length !== sourceResources.size || identified.some(([name]) => !sourceResources.has(name))) fail('sourceResources must match the complete identified component inventory');
+  }
   const reserved = new Set(Object.keys(original));
   const contexts = new Map();
   const owners = new Map();
@@ -61,7 +90,13 @@ export function normalizeContractDocument(document, loadExternal) {
 
   // Establish every component and external context before indexing references.
   for (const [name, schema] of Object.entries(original)) {
-    if (object(schema) && typeof schema.$ref === 'string' && !schema.$ref.startsWith('#')) {
+    if (sourceResources.has(name)) {
+      const source = sourceResources.get(name);
+      const context = { kind: 'external', identity: source.sourcePath, root: source.schema,
+        sourceResource: source, nodes: new Map(), definitions: new Map(), owners: [name] };
+      contexts.set('source:' + name, context);
+      owners.set(name, { context, path: [] });
+    } else if (object(schema) && typeof schema.$ref === 'string' && !schema.$ref.startsWith('#')) {
       if (Object.keys(schema).some((name) => name !== '$ref')) fail('external component siblings are unsupported');
       const file = localFile(schema.$ref);
       let context = contexts.get('external:' + file);

@@ -328,7 +328,7 @@ for (const [label, mutate] of [
   ['missing descriptor key', (value) => { delete value.sourceResources[0].sourcePath; }],
   ['extra descriptor key', (value) => { value.sourceResources[0].unknown = true; }],
   ['parent path', (value) => { value.sourceResources[0].sourcePath = '../outside.schema.json'; }],
-  ['aliased path', (value) => { value.sourceResources[1].sourcePath = value.sourceResources[0].sourcePath.toUpperCase(); }],
+  ['aliased path', (value) => { value.sourceResources[1].sourcePath = value.sourceResources[0].sourcePath.replace('schemas/root', 'SCHEMAS/ROOT'); }],
   ['null schema', (value) => { value.sourceResources[0].schema = null; }],
   ['nonarray aliases', (value) => { value.sourceResources[0].aliases = 'https://transport.invalid/Root'; }],
   ['empty aliases', (value) => { value.sourceResources[0].aliases = []; }],
@@ -342,3 +342,14 @@ for (const [label, mutate] of [
     assert.equal(JSON.stringify({ input, options }), before);
   });
 }
+
+test('source resources: admitted simple raw root determines the type without mutating metadata', () => {
+  const input = document({ Value: { $id: 'https://transport.invalid/Value', type: 'boolean' } });
+  const options = { sourceResources: [{ component: 'Value', sourcePath: 'schemas/value.schema.json',
+    schema: { $id: 'value.schema.json', type: 'number' }, aliases: [input.components.schemas.Value.$id] }] };
+  const before = JSON.stringify({ input, options });
+  const output = normalizeContractDocument(input, undefined, options);
+  assert.equal(output.components.schemas.Value.type, 'number');
+  assert.equal(Object.hasOwn(output.components.schemas.Value, '$id'), false);
+  assert.equal(JSON.stringify({ input, options }), before);
+});
