@@ -87,6 +87,8 @@ CI runs the checks above in the `checks` job (ADR-0074: cheap checks, no new job
 locally. The one pytest command CI may run is exactly `[pip install pytest==X.Y.Z && ]python -m pytest tests/adversarial[ -q]`;
 `scripts/check_ci_budget.py` fails on anything broader.
 
+CI web units keep CAOS_TEMP_ROOT outside the checkout. The job-level environment derives the sibling data path from github.workspace/..; GitHub permits the github context at that evaluation level, while runner is available inside steps. Keep the same external directory, dependencies, timeouts and trunk-only triggers. Actual workflow dispatch parsing and job results validate this configuration; a local YAML parse alone does not establish GitHub acceptance. See the [GitHub context availability table](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts).
+
 ## Known limits of the guards
 
 Listed so nobody takes a pass for more than it is; none is fixed in 0.05.000 (found by the re-review of 2026-10-12).
