@@ -7,6 +7,7 @@ check is empty, and when a gate names a test that does not exist.
 
 | requirement | adversarial check | gate |
 |---|---|---|
+| NB-095 | Actual runner main-path controls read exact root manifest bytes from the copied notebook tree; directory, redirect, read-failure, orphan, case alias, destination hard link and reused work-root file/junction plants refuse before execution without changing the outside sentinel. Native file-symlink creation is separately skipped when OS policy forbids it. Absence and in-place execution remain favorable controls. | `tests/test_run_notebooks.py::test_adversarial_nb095_bad_manifest_refuses_before_execution`; `tests/test_run_notebooks.py::test_adversarial_nb095_native_source_symlink_is_refused`; `tests/test_run_notebooks.py::test_adversarial_nb095_later_snapshot_refuses_bad_destination_without_outside_writes` |
 | NB-001 | the Spanish index is deleted from a copy of the set: the check fails naming the file and the layout rule | `tests/template/adversarial/test_notebooks_refuted.py::test_adversarial_a_missing_spanish_index_is_found` |
 | NB-002 | a Spanish notebook is deleted from a copy: the check names the path absent from its tree | `tests/template/adversarial/test_notebooks_refuted.py::test_adversarial_a_spanish_notebook_deleted_breaks_the_mirror` |
 | NB-003 | a notebook is renamed to leave a gap in both trees (the mirror stays intact): the check fails on the numbering | `tests/template/adversarial/test_notebooks_refuted.py::test_adversarial_a_numbering_gap_in_both_trees_is_found` |

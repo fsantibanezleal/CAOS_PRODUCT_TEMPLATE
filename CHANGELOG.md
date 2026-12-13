@@ -4,13 +4,21 @@ All notable changes to this template. Versions are X.XX.XXX; VERSION is the sing
 
 ## [Unreleased]
 
+### Fixed
+
+- Normalize supported inline and nested contract definitions before actual type generation, preserving legacy external names/sharing and refusing unsupported scope, dangling pointers or collisions before target writes (issue221, CT-043--046). Source JSON remains canonical; real producer/compiler controls cover recursive types and escaped references. Emitted URI fragments encode literal percent and UTF-8 after JSON Pointer escaping, preserving exact targets and normalization roundtrip for root names and property tails.
+
+- Preserve exact ordinary root requirement-manifest inputs in notebook check copies, with complete name/redirect/file admission before writes and explicit refusal of destination hard links (issue219, NB-095). Source-bound lessons retain their provenance; in-place, absence, fresh-kernel, output-freshness and temporary-root behavior remain unchanged.
+
 ### Changed
 
 - Adopt shared shell 0.26.5 exactly and rerun the complete template gate against the packed shell candidate. This carries the measured callout layout corrections and keeps the example on the supported patched Router 8.5.4 baseline. Release acceptance remains pending until the shell package is published and the clean installed-package gate and rendered phone/tablet/desktop matrix pass on that exact registry package.
 
 - Keep story plots within their flex cards at phone widths so the shared shell measures the actual stage rather than the SVG's intrinsic desktop width; add an owning browser check for plot-body containment.
 
-- Recompute subject-anchored callouts from the story's semantic values and measured stage/subject sizes, without observing incidental chart DOM churn; EX-026 guards visible callouts and leader stability through step changes.
+- Recompute subject-anchored callouts from semantic values and measured stage/subject sizes; annotation readiness follows stage entry, and EX-026 covers callout visibility and leader stability through step changes.
+
+- For products: adopt `gen-contract-types.mjs`, the new `normalize-contract-document.mjs`, its owning Node test and the contract-feature documentation verbatim. `frontend/package.json` is product-owned: add `scripts/normalize-contract-document.test.mjs` to the serial Node part of the existing test command while retaining product-specific tests. Regenerate actual contract types, then run currency, TypeScript/build and full unit controls; do not copy this template's example schemas or generated types into a product.
 
 - `check_version_coherence.py` admits an `## [Unreleased]` entry above the released version between releases, and refuses
   it on main (`GITHUB_REF`) or with `--release`. VERSION and the baked documents now move only with the release bake: a
