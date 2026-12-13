@@ -69,6 +69,8 @@ found" cells restate the reason the example cites each work, not a quotation.
 
 ## Sizing and contracts
 
+The web's generated contract types use a [bounded schema-aware code-generation view](features/contracts/code-generation.md). It preserves direct external-definition compatibility, hoists supported inline/nested definitions with injective owned names, and resolves source-scoped pointers before calling the actual producer. CT-043--046 define semantic, byte-preservation and refusal requirements; the owning Node controls include the real TypeScript compiler. Unsupported resource scopes remain explicit refusals, and no canonical contract JSON is modified.
+
 The design rests on two artifacts of contract-first parallel delivery (ADR-0080): the sizing, kept with the
 coordination records outside the product (for this release: the repositories, components, modules with their owner
 units, the seven boundaries, the technology versions verified on primary sources, the machine limits and three
