@@ -353,3 +353,59 @@ test('source resources: admitted simple raw root determines the type without mut
   assert.equal(Object.hasOwn(output.components.schemas.Value, '$id'), false);
   assert.equal(JSON.stringify({ input, options }), before);
 });
+
+for (const [label, mutate, cause] of [
+  ['unregistered URI', (value) => { value.sourceResources[0].schema.properties.local.$ref = 'https://unregistered.invalid/schema'; }, /unregistered resource reference/u],
+  ['literal target', (value) => { value.sourceResources[0].schema.properties.local.$ref = '#/properties/literal/const'; }, /does not select a registered schema node/u],
+  ['malformed tilde', (value) => { value.sourceResources[0].schema.properties.local.$ref = '#/properties/~2'; }, /malformed JSON Pointer escape/u],
+  ['actual dynamic reference', (value) => { value.sourceResources[0].schema.properties.local = { $dynamicRef: '#node' }; }, /Unsupported type projection: \$dynamicRef/u],
+  ['nested identity collision', (value) => { value.sourceResources[0].schema.$defs = {
+    First: { $id: 'same.schema.json', type: 'number' }, Second: { $id: 'same.schema.json', type: 'string' } }; }, /conflicting resource alias/u],
+  ['static reference to dynamic anchor', (value) => { delete value.sourceResources[1].schema.$anchor;
+    value.sourceResources[1].schema.$dynamicAnchor = 'word'; }, /unsupported dynamic anchor reference/u],
+]) {
+  test('source resources: refuses ' + label + ' for the actual registered-graph cause', () => {
+    const { input, options } = sourceResourceFixture();
+    mutate(options);
+    const before = JSON.stringify({ input, options });
+    assert.throws(() => normalizeContractDocument(input, undefined, options), cause);
+    assert.equal(JSON.stringify({ input, options }), before);
+  });
+}
+
+test('source resources: the same shared cycle detector refuses unproductive resource aliases', () => {
+  const { input, options } = sourceResourceFixture();
+  options.sourceResources[0].schema = { $id: 'root.schema.json', $ref: 'other.schema.json' };
+  options.sourceResources[1].schema = { $id: 'other.schema.json', $ref: 'root.schema.json' };
+  assert.throws(() => normalizeContractDocument(input, undefined, options), /unproductive reference-only alias cycle/u);
+});
+
+test('source resources: root dialect admission does not inherit the default external metadata exception', () => {
+  const input = document({ Value: { $id: 'https://transport.invalid/Value' } });
+  const descriptor = { component: 'Value', sourcePath: 'schemas/value.schema.json',
+    schema: { $schema: 'https://json-schema.org/draft/2019-09/schema', type: 'number' }, aliases: [input.components.schemas.Value.$id] };
+  assert.throws(() => normalizeContractDocument(input, undefined, { sourceResources: [descriptor] }), /unsupported source schema dialect/u);
+});
+
+test('source resources: canonical duplicate transport URI identities refuse closed descriptors', () => {
+  const { input, options } = sourceResourceFixture();
+  options.sourceResources[0].aliases.push(options.sourceResources[0].aliases[0] + '#');
+  assert.throws(() => normalizeContractDocument(input, undefined, options), /sourceResources.*(?:aliased|shared|duplicate)/u);
+});
+
+test('source resources: explicit nested2020 dialect with an empty fragment retains resource support', () => {
+  const { input, options } = sourceResourceFixture();
+  options.sourceResources[0].schema.$defs.Shared.$schema = 'https://json-schema.org/draft/2020-12/schema#';
+  const output = normalizeContractDocument(input, undefined, options);
+  assert.equal(output.components.schemas.Shared.properties.count.type, 'number');
+});
+
+test('source resources: closed options and descriptors refuse nonrecord and symbol keys', () => {
+  const plain = document({ Value: { type: 'string' } });
+  for (const options of [new Date(0), { [Symbol('unknown')]: true }]) {
+    assert.throws(() => normalizeContractDocument(plain, undefined, options), /Contract normalization:.*options/u);
+  }
+  const { input, options } = sourceResourceFixture();
+  options.sourceResources[0][Symbol('unknown')] = true;
+  assert.throws(() => normalizeContractDocument(input, undefined, options), /Contract normalization:.*sourceResources/u);
+});
