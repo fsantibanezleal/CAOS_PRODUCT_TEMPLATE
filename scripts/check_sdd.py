@@ -2,7 +2,7 @@
 """T10, the SDD gate (ADR-0075, ADR-0078): a design document exists, and every requirement names a gate that is real.
 
 Mirrored from CAOS_OreFlow's scripts/check_sdd.py (the validated reference, 2026-09-28), with two additions: the
-ADR-fit section ADR-0078 requires in every SDD, and named TypeScript test cases (``file.test.ts::name``) checked the
+ADR-fit section ADR-0078 requires in every SDD, and named TypeScript/JavaScript test cases (``file.test.ts::name``) checked the
 way pytest cases are. Hardened after the adversarial reviews of the shell's port (PR #100) and of release 0.05.000
 (including its adversarial guard review): a gate is a live test, never a name that
 only appears in a string, a comment, another test's body or a skipped test.
@@ -36,7 +36,7 @@ Checks, in increasing strength:
    unique across all features. A folder of ``features/`` with no ``requirements.md`` is a finding.
 3. **The named gate exists and can fail.** A gate cell names at least one file in backticks. Every named file is on
    disk inside the repository. ``path::name`` names a test in a Python test file (``tests/**`` or ``test_*.py``) or a
-   TypeScript one (``*.test.ts``, ``*.test.tsx``, ``*.spec.*``): the name is a module-level ``def test_*`` (or a method of
+   TypeScript/JavaScript one (``*.test.ts``, ``*.test.tsx``, ``*.test.js``, ``*.test.jsx``, ``*.test.mjs``, ``*.spec.*``): the name is a module-level ``def test_*`` (or a method of
    a ``class Test*``) found by parsing the file, or the whole first string argument of an ``it(``/``test(`` call that
    starts its line (not inside a string, a comment or another test's body), and it is not skipped (``@pytest.mark.skip``,
    ``skipif(True)``, ``pytestmark``, ``pytest.skip`` at module level or first in the body; ``.skip``, ``.todo``, ``xit``,
@@ -136,7 +136,7 @@ VALIDATION_HEAD = ["requirement", "adversarial check", "gate"]
 ID_OK = re.compile(r"^[A-Z]{2,}-\d+[a-z]?$")
 ID_TOKEN = re.compile(r"(?<![A-Za-z0-9-])(?!ADR-)[A-Z]{2,}-\d{3}[a-z]?\b")
 TICKED = re.compile(r"`([^`]+)`")
-FILE_LIKE = re.compile(r"^[\w./<>*-]+\.(py|ts|tsx|mjs|js|json|md|yml|yaml)(::[^`]+)?$")
+FILE_LIKE = re.compile(r"^[\w./<>*-]+\.(py|ts|tsx|mjs|js|jsx|json|md|yml|yaml)(::[^`]+)?$")
 STATUS_ANY = re.compile(r"^Status:\s*(\S*)\s*$", re.M | re.I)
 HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
 CODE_SUFFIXES = {".py", ".ts", ".tsx", ".js", ".mjs", ".sh", ".ps1"}
@@ -1133,8 +1133,8 @@ def gate_findings(rel: str, rid: str, gate: str, *, adversarial: bool = False) -
                 out.append(f"{rel} {rid}: {path_part} is neither a test file nor a script under scripts/ or frontend/scripts/; "
                            "a plain path gate cannot be a document or a data file")
             continue
-        if path.suffix not in {".py", ".ts", ".tsx"} or not is_test_file(path_part):
-            out.append(f"{rel} {rid}: {path_part}::{test} names a test in {path_part}, which is not a Python or TypeScript test file")
+        if path.suffix not in {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs"} or not is_test_file(path_part):
+            out.append(f"{rel} {rid}: {path_part}::{test} names a test in {path_part}, which is not a Python, TypeScript or JavaScript test file")
             continue
         state = test_state(path, test)
         if state == "skipped":
