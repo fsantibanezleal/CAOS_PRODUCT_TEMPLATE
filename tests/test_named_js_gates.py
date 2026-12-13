@@ -146,3 +146,34 @@ def test_adversarial_test_and_spec_js_paths_share_gate_admission(checker, suffix
     put(checker, rel, f"test('{TITLE}', () => {{}})\n")
     assert checker.is_test_file(rel)
     assert gate(checker, rel, TITLE, adversarial=True) == []
+
+
+def test_adversarial_unsupported_canonical_suffix_is_refused(checker, monkeypatch):
+    # An authored resolution port, not a real redirect or a claim about OS behavior.
+    rel = "frontend/src/alias.test.js"
+    source = f"test('{TITLE}', () => {{}})\n"
+    alias = put(checker, rel, source)
+    canonical = put(checker, "README.md", source)
+    assert checker.is_test_file(rel)
+    assert alias.is_file() and canonical.is_file() and canonical.suffix == ".md"
+    resolve_path, read_text = Path.resolve, Path.read_text
+    resolutions, unsupported_reads = [], []
+
+    def authored_resolution(path, *args, **kwargs):
+        if path == alias:
+            resolutions.append(str(path))
+            return canonical
+        return resolve_path(path, *args, **kwargs)
+
+    def observe_read(path, *args, **kwargs):
+        if path == canonical:
+            unsupported_reads.append(str(path))
+        return read_text(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "resolve", authored_resolution)
+        patch.setattr(Path, "read_text", observe_read)
+        findings = gate(checker, rel, TITLE)
+    assert resolutions == [str(alias)]
+    assert unsupported_reads == [], "unsupported canonical suffix must refuse before its test reader"
+    assert findings and any("not a Python" in finding for finding in findings)
