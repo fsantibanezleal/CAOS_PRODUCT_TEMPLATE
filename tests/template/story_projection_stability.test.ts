@@ -77,3 +77,32 @@ test('adversarial: mobile story annotations settle across descendant motion and 
     await server.close();
   }
 });
+
+test('adversarial: a cold mobile decision step waits for all three late-rendered bar subjects', async () => {
+  const server = await servePages(join(root, 'frontend/dist'), '/', 0);
+  const browser = await chromium.launch({ headless: true, args: ['--no-proxy-server'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await page.addInitScript(() => {
+      localStorage.setItem('caos.lang', 'en');
+      localStorage.setItem('caos.theme', 'light');
+      window.__storyUnavailableFrames = 0;
+      new MutationObserver(() => {
+        if (document.querySelector('.template-story-stage[data-story-annotations="unavailable"]')) window.__storyUnavailableFrames += 1;
+      }).observe(document, { subtree: true, attributes: true, attributeFilter: ['data-story-annotations'] });
+    });
+    await page.goto(`${server.url.replace(/\/$/, '')}/story/decision?case=EX02_epidemic`, { waitUntil: 'domcontentloaded' });
+    await page.locator('.template-story-stage[data-story-annotations="ready"]').waitFor({ timeout: 15000 });
+    const result = await page.evaluate(() => ({
+      unavailableFrames: window.__storyUnavailableFrames,
+      callouts: document.querySelectorAll('[data-story] [data-caos-callout]').length,
+      subjects: ['v0', 'v30', 'v60'].map(id => document.querySelectorAll(`[data-bar="${id}"] > rect:not([data-bar-hit]), [data-bar="${id}"] > circle`).length),
+    }));
+    assert.equal(result.unavailableFrames, 0, 'the first chart layout never presents an unavailable state for declared subjects');
+    assert.equal(result.callouts, 3, 'the comparison step retains all three scenario annotations');
+    assert.deepEqual(result.subjects, [1, 1, 1], 'each callout maps to exactly one rendered bar subject');
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+});

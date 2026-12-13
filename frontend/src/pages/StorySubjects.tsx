@@ -40,6 +40,8 @@ export function StoryStage({ items, children, onBand }: {
     };
     const onStageMotionEnd = () => schedule();
     const resize = new ResizeObserver(schedule);
+    const mutations = new MutationObserver(schedule);
+    mutations.observe(scene, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-bar', 'data-story-subject', 'x', 'y', 'width', 'height', 'class', 'style'] });
     const measure = () => {
       queued = false;
       if (stopped) return;
@@ -63,6 +65,13 @@ export function StoryStage({ items, children, onBand }: {
       for (const node of subjects) if (!observed.has(node)) { resize.observe(node); observed.add(node); }
       const complete = next.length === items.length && items.length === 3 ? next : null;
       if (!complete && transitioning()) return;
+      // A declared story step always has three live subjects. Filling charts may mount their SVG
+      // rows after the stage's first layout, so wait rather than briefly reporting it unavailable.
+      if (!complete) {
+        setSettled(false);
+        setPlaced(null);
+        return;
+      }
       setSettled(true);
       setPlaced(previous => JSON.stringify(previous) === JSON.stringify(complete) ? previous : complete);
     };
@@ -76,7 +85,7 @@ export function StoryStage({ items, children, onBand }: {
     animatedStage?.addEventListener('animationcancel', onStageMotionEnd);
     measure();
     return () => {
-      stopped = true; resize.disconnect();
+      stopped = true; resize.disconnect(); mutations.disconnect();
       document.fonts.removeEventListener('loadingdone', schedule);
       stage.removeEventListener('transitionend', schedule);
       animatedStage?.removeEventListener('transitionend', onStageMotionEnd);
