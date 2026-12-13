@@ -1,0 +1,177 @@
+"""HTTP2 migration controls on actual app/metadata/tools, no live service.
+
+The bake is synthetic and the provider is a structural fixture. Neither proves
+domain accuracy or production availability. All authored corruptions and tool
+outputs live in pytest's external temporary tree.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+from fastapi.testclient import TestClient
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from app.config import Settings  # noqa: E402
+from app.main import create_app  # noqa: E402
+
+CONTRACTS = ROOT / "docs/contracts"
+TREES = (ROOT / "data/derived", CONTRACTS / "fixtures/data/derived")
+
+
+def read(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def catalog_rows():
+    section = (CONTRACTS / "catalog.md").read_text(encoding="utf-8").split("## Contracts", 1)[1].split("## ", 1)[0]
+    cells = [[cell.strip() for cell in line.strip().strip("|").split("|")]
+             for line in section.splitlines() if line.startswith("|")]
+    return [dict(zip(cells[0], row, strict=True)) for row in cells[2:]]
+
+
+def test_transport_version_joins_runtime_committed_catalog_and_lock():
+    app = create_app()
+    assert app.version == "2.0.0", "HTTP contract version must be separate from product VERSION"
+    assert app.openapi()["info"]["version"] == read(CONTRACTS / "api.openapi.json")["info"]["version"] == app.version
+    assert next(row for row in catalog_rows() if row["id"] == "api")["version"] == app.version
+    assert read(CONTRACTS / "versions.lock.json")["api"]["version"] == app.version
+
+
+@pytest.mark.parametrize("tree", TREES, ids=["synthetic-bake", "structural-provider"])
+def test_transport_major_history_and_six_entry_readiness(tree):
+    rows = catalog_rows()
+    assert len(rows) == 7
+    document = read(tree / "readiness.json")
+    assert [row["id"] for row in document["contracts"]] == [row["id"] for row in rows if row["id"] != "readiness"]
+    assert len(document["contracts"]) == 6
+    api = next(row for row in document["contracts"] if row["id"] == "api")
+    assert api["version"] == "2.0.0"
+    assert (api["state"], api["provenance"]) == ("missing", None)
+    catalog = (CONTRACTS / "catalog.md").read_bytes().replace(b"\r\n", b"\n")
+    assert document["catalog_sha256"] == hashlib.sha256(catalog).hexdigest()
+    history = catalog.decode().split("## History", 1)[1]
+    assert any(line.startswith("| api | 2.0.0 |") and line.rstrip().endswith("| major |") for line in history.splitlines())
+
+
+def test_actual_mounted_metadata_matches_committed_http_contract():
+    from fastapi.routing import iter_route_contexts
+    app = create_app()
+    actual = app.openapi()
+    committed = read(CONTRACTS / "api.openapi.json")
+    mounted = {(row.path_format, method) for row in iter_route_contexts(app.routes) for method in row.methods or ()}
+    assert mounted == {(path, method.upper()) for path, operations in actual["paths"].items() for method in operations}
+    assert actual["paths"] == committed["paths"]
+    assert actual["components"] == committed["components"]
+
+
+@pytest.mark.parametrize("tree", TREES, ids=["synthetic-bake", "structural-provider"])
+def test_immutable_http2_contrasts_with_explicit_historical_v1_overlay(tree):
+    raw = (tree / "readiness.json").read_bytes()
+    original = json.loads(raw)
+    historical = deepcopy(original)
+    next(row for row in historical["contracts"] if row["id"] == "api").update(
+        status="real", state="available", provenance="real", reason=None, missing=[])
+    # This is the documented old expected contract, not execution of an old app.
+    assert historical != original
+    with TestClient(create_app(settings=Settings(data_dir=str(tree)))) as client:
+        assert client.get("/health").json() == {"status": "ok"}
+        response = client.get("/api/readiness", headers={"Accept-Encoding": "identity"})
+        assert response.status_code == 200 and response.content == raw
+        assert response.json() != historical and (tree / "readiness.json").read_bytes() == raw
+
+
+@contextmanager
+def use_actual_metadata_in_shared_validator(monkeypatch, tmp_path, app):
+    import contract_schemas as schemas
+    target = tmp_path / "actual.openapi.json"
+    target.write_text(json.dumps(app.openapi()), encoding="utf-8")
+    monkeypatch.setattr(schemas, "OPENAPI", target)
+    for cached in (schemas.registry, schemas.validator, schemas.response_validator):
+        cached.cache_clear()
+    try:
+        yield schemas
+    finally:
+        for cached in (schemas.registry, schemas.validator, schemas.response_validator):
+            cached.cache_clear()
+
+
+def test_shared_response_validator_accepts_actual_embedded_resource_body(monkeypatch, tmp_path):
+    app = create_app()
+    with TestClient(app) as client:
+        response = client.get("/api/cases")
+        assert response.status_code == 200
+        with use_actual_metadata_in_shared_validator(monkeypatch, tmp_path, app) as schemas:
+            assert schemas.response_errors("/api/cases", "get", 200, response.json()) == []
+
+
+def test_shared_response_validator_resolves_actual_default500(monkeypatch, tmp_path):
+    from app.routers.content import get_store
+    app = create_app()
+
+    def failed_dependency():
+        raise RuntimeError("authored programmer failure")
+
+    app.dependency_overrides[get_store] = failed_dependency
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/api/cases")
+        assert response.status_code == 500 and response.json() == {"detail": "internal server error"}
+        with use_actual_metadata_in_shared_validator(monkeypatch, tmp_path, app) as schemas:
+            assert schemas.response_errors("/api/cases", "get", 500, response.json()) == []
+
+
+def test_actual_codegen_accepts_current_source_verified_embedded_metadata(tmp_path):
+    node = shutil.which("node")
+    assert node and (ROOT / "frontend/node_modules/openapi-typescript").is_dir(), "existing Node dependencies are required"
+    assert shutil.disk_usage(tmp_path).free > 20 * 1024 ** 3
+    stage = tmp_path / "stage"
+    for relative in ("frontend/package.json", "frontend/scripts/gen-contract-types.mjs",
+                     "frontend/scripts/codegen-compatibility.mjs", "docs/contracts/api.openapi.json"):
+        target = stage / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / relative, target)
+    shutil.copytree(CONTRACTS / "schemas", stage / "docs/contracts/schemas")
+    source_modules, copied_modules = ROOT / "frontend/node_modules", stage / "frontend/node_modules"
+    if os.name == "nt":
+        # Deep installed vendor fixtures can exceed the Win32 copy path limit.
+        # This changes only copy addressing, not the copied dependency contents.
+        source_modules = Path("\\\\?\\" + str(source_modules.resolve()))
+        copied_modules = Path("\\\\?\\" + str(copied_modules.resolve()))
+    shutil.copytree(source_modules, copied_modules)
+    output = stage / "frontend/src/lib/contract.gen.ts"
+    output.parent.mkdir(parents=True)
+    preload = tmp_path / "deny-network.mjs"
+    preload.write_text("""import fs from 'node:fs';import http from 'node:http';import https from 'node:https';
+import net from 'node:net';import tls from 'node:tls';import {syncBuiltinESMExports} from 'node:module';
+const attempts=[];const deny=(kind)=>(...args)=>{attempts.push({kind,target:String(args[0])});throw new Error('NETWORK_DENIED:'+kind);};
+globalThis.fetch=deny('fetch');for(const [label,mod,keys] of [['http',http,['get','request']],['https',https,['get','request']],['net',net,['connect','createConnection']],['tls',tls,['connect']]])for(const key of keys)mod[key]=deny(label+'.'+key);
+syncBuiltinESMExports();process.on('exit',()=>fs.writeFileSync(process.env.NETWORK_RECEIPT,JSON.stringify({attempts})));
+""", encoding="utf-8")
+    env = {**os.environ, "NETWORK_RECEIPT": str(tmp_path / "network.json"), "CAOS_TEMP_ROOT": str(tmp_path)}
+    command = [node, "--import", preload.as_uri(), str(stage / "frontend/scripts/gen-contract-types.mjs")]
+    # The unmodified legacy CLI ignores new flags: execute only this exact D copy.
+    baseline = subprocess.run(command, cwd=stage / "frontend", env=env, capture_output=True, timeout=60)
+    assert baseline.returncode == 0, baseline.stderr.decode(errors="replace")
+    assert output.read_bytes() == (ROOT / "frontend/src/lib/contract.gen.ts").read_bytes()
+    assert read(tmp_path / "network.json")["attempts"] == []
+    app = create_app()
+    document = app.openapi()
+    document["x-caos-source-schemas"] = [{
+        "role": role, "component": binding.component, "path": binding.path.relative_to(CONTRACTS).as_posix(),
+        "sha256": hashlib.sha256(binding.path.read_bytes().replace(b"\r\n", b"\n")).hexdigest(),
+    } for role, binding in sorted(app.state.content_store.registry.bindings.items())]
+    (stage / "docs/contracts/api.openapi.json").write_text(json.dumps(document), encoding="utf-8")
+    candidate = subprocess.run(command, cwd=stage / "frontend", env=env, capture_output=True, timeout=60)
+    (tmp_path / "candidate.stderr").write_bytes(candidate.stderr)
+    assert candidate.returncode == 0, candidate.stderr.decode(errors="replace")
+    assert read(tmp_path / "network.json")["attempts"] == []
