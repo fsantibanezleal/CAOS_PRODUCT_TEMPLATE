@@ -2,7 +2,8 @@
 // is modified; authored inputs are structural codegen fixtures, not domain data.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep, toNamespacedPath } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { after, before, test } from 'node:test';
@@ -21,22 +22,70 @@ function progress(name, details = {}) {
   if (base) appendFileSync(join(base, 'stages.jsonl'), `${JSON.stringify(row)}\n`);
 }
 
-function vendorSnapshot() {
+async function vendorSnapshot() {
   progress('vendor-snapshot-start');
-  const files = [], directories = [];
+  const pending = [], files = [], directories = [], names = new Set();
+  function admit(path, name) {
+    const identity = name.replace(/[\\/]/g, '/').toLowerCase();
+    assert.ok(!names.has(identity), `aliased vendor entry: ${name}`);
+    names.add(identity);
+    const info = lstatSync(path, { bigint: true });
+    assert.ok(!info.isSymbolicLink(), `redirected vendor entry: ${name}`);
+    assert.ok(info.isFile() || info.isDirectory(), `unknown nonregular vendor entry: ${name}`);
+    assert.equal(realpathSync.native(path), resolve(path), `redirected vendor path: ${name}`);
+    if (info.isFile()) {
+      assert.equal(info.nlink, 1n, `shared hardlinked vendor entry: ${name}`);
+      pending.push({ path, name, info });
+    } else directories.push(name);
+    return info;
+  }
   function visit(folder) {
     for (const entry of readdirSync(folder, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       const path = join(folder, entry.name), name = relative(stage, path);
-      if (entry.isSymbolicLink()) files.push([name, 'link', readlinkSync(path)]);
-      else if (entry.isDirectory()) { directories.push(name); visit(path); }
-      else files.push([name, createHash('sha256').update(readFileSync(path)).digest('hex')]);
+      const info = admit(path, name);
+      if (info.isDirectory()) visit(path);
     }
   }
-  visit(join(stage, 'frontend', 'node_modules'));
+  const modules = join(stage, 'frontend', 'node_modules');
+  assert.ok(!lstatSync(modules).isSymbolicLink() && realpathSync.native(modules) === resolve(modules), 'redirected vendor root');
+  visit(modules);
   for (const name of ['package.json', 'scripts/gen-contract-types.mjs', 'scripts/codegen-compatibility.mjs']) {
-    files.push([name, createHash('sha256').update(readFileSync(join(stage, 'frontend', name))).digest('hex')]);
+    assert.ok(admit(join(stage, 'frontend', name), name).isFile(), `nonregular copied source: ${name}`);
   }
-  progress('vendor-snapshot-end', { files: files.length, directories: directories.length });
+  let next = 0;
+  async function worker() {
+    // Four workers own exactly one64KiB payload buffer each. No whole-file read.
+    const buffer = Buffer.alloc(64 * 1024);
+    while (next < pending.length) {
+      const { path, name, info } = pending[next++];
+      const handle = await open(path, 'r');
+      try {
+        const before = await handle.stat({ bigint: true });
+        assert.ok(before.isFile() && before.nlink === 1n, `nonregular/shared open vendor entry: ${name}`);
+        const identity = ({ dev, ino, size, mtimeNs }) => [dev, ino, size, mtimeNs];
+        assert.deepEqual(identity(before), identity(info), `vendor entry changed before open: ${name}`);
+        const hash = createHash('sha256');
+        let bytes = 0n;
+        while (true) {
+          const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+          if (!bytesRead) break;
+          hash.update(buffer.subarray(0, bytesRead));
+          bytes += BigInt(bytesRead);
+        }
+        assert.deepEqual(identity(await handle.stat({ bigint: true })), identity(before), `vendor entry changed during read: ${name}`);
+        assert.equal(bytes, before.size, `incomplete vendor entry: ${name}`);
+        files.push([name, hash.digest('hex')]);
+      } finally { await handle.close(); }
+    }
+  }
+  // Drain every acquired handle even if another worker refuses its entry.
+  const outcomes = await Promise.allSettled(Array.from({ length: 4 }, worker));
+  const failure = outcomes.find((outcome) => outcome.status === 'rejected');
+  if (failure) throw failure.reason;
+  files.sort((a, b) => a[0].localeCompare(b[0]));
+  directories.sort((a, b) => a.localeCompare(b));
+  progress('vendor-snapshot-end', { files: files.length, directories: directories.length,
+    maximumConcurrentFiles: 4, maximumPayloadBuffers: 4 * 64 * 1024 });
   return { directories, files };
 }
 
@@ -78,13 +127,13 @@ syncBuiltinESMExports();process.on('exit',()=>fs.writeFileSync(process.env.NETWO
   progress('compatibility-import-end');
   compatibility.prepareCodegenCompatibility(join(stage, 'frontend'));
   progress('compatibility-prepare-end');
-  vendorBefore = vendorSnapshot();
+  vendorBefore = await vendorSnapshot();
   progress('setup-end');
 });
 
-after(() => {
+after(async () => {
   if (vendorBefore) {
-    const vendorAfter = vendorSnapshot();
+    const vendorAfter = await vendorSnapshot();
     writeFileSync(join(base, 'vendor-guard.json'), JSON.stringify({ unchanged: JSON.stringify(vendorBefore) === JSON.stringify(vendorAfter), before: vendorBefore, after: vendorAfter }));
     assert.deepEqual(vendorAfter, vendorBefore, 'disposable vendor/source graph changed during codegen tests');
   }
