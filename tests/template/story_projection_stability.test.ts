@@ -1,0 +1,46 @@
+// EX-026: a story-step change produces one stable callout projection, not a burst of leader-line DOM mutations.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createRequire } from 'node:module';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const root = resolve(import.meta.dirname, '../..');
+const require = createRequire(join(root, 'frontend/package.json'));
+const { chromium } = require('playwright');
+const { servePages } = await import(pathToFileURL(join(root, 'frontend/node_modules/@fasl-work/caos-app-shell/gate/serve.mjs')).href);
+
+test('adversarial: story callout leaders settle after a step change', async () => {
+  const server = await servePages(join(root, 'frontend/dist'), '/', 0);
+  const browser = await chromium.launch({ headless: true, args: ['--no-proxy-server'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    await page.addInitScript(() => {
+      localStorage.setItem('caos.lang', 'en');
+      localStorage.setItem('caos.theme', 'light');
+    });
+    await page.goto(`${server.url.replace(/\/$/, '')}/story/context?case=EX02_epidemic`, { waitUntil: 'domcontentloaded' });
+    await page.locator('.template-story-stage[data-story-annotations="ready"]').waitFor();
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await Promise.all(document.getAnimations().filter(a => a.playState === 'running' && a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => undefined)));
+      for (let frame = 0; frame < 6; frame++) await new Promise(requestAnimationFrame);
+    });
+    await page.evaluate(() => {
+      window.__storyLeaderMutations = 0;
+      new MutationObserver(records => {
+        window.__storyLeaderMutations += records.filter(record => record.target.matches?.('[data-caos-callout-leader]')
+          && ['x1', 'y1', 'x2', 'y2'].includes(record.attributeName ?? '')).length;
+      }).observe(document, { subtree: true, attributes: true });
+    });
+    await page.locator('a[data-story-link="phase"]').click();
+    await page.locator('a[data-story-link="phase"][aria-current="step"]').waitFor();
+    await page.waitForTimeout(3000);
+    const mutations = await page.evaluate(() => window.__storyLeaderMutations);
+    assert.ok(mutations <= 15, `one step change caused ${mutations} leader-coordinate mutations in 3 seconds`);
+    assert.equal(await page.locator('.template-story-stage[data-story-annotations="ready"]').count(), 1, 'callout annotation stays available after settling');
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+});

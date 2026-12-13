@@ -17,6 +17,8 @@ export function StoryStage({ items, children, onBand }: {
     if (!stage || !scene) return;
     let frame = 0, stopped = false;
     const observed = new Set<Element>();
+    const animatedStage = stage.closest('.caos-story-stage');
+    const transitioning = () => animatedStage && [...animatedStage.getAnimations()].some(animation => animation.playState === 'running');
     const visible = (node: Element, box: DOMRect) => {
       if (!(box.width > 0 && box.height > 0)) return false;
       for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement) {
@@ -28,7 +30,11 @@ export function StoryStage({ items, children, onBand }: {
       }
       return true;
     };
-    const schedule = () => { if (!stopped && !frame) frame = requestAnimationFrame(measure); };
+    const schedule = () => {
+      if (stopped || frame || transitioning()) return;
+      frame = requestAnimationFrame(measure);
+    };
+    const onAnimationEnd = (event: Event) => { if (event.target === animatedStage) schedule(); };
     const resize = new ResizeObserver(schedule);
     const measure = () => {
       frame = 0;
@@ -60,11 +66,13 @@ export function StoryStage({ items, children, onBand }: {
     document.fonts.addEventListener('loadingdone', schedule);
     void document.fonts.ready.then(schedule);
     stage.addEventListener('transitionend', schedule);
+    animatedStage?.addEventListener('animationend', onAnimationEnd);
     measure();
     return () => {
       stopped = true; cancelAnimationFrame(frame); resize.disconnect(); mutation.disconnect();
       document.fonts.removeEventListener('loadingdone', schedule);
       stage.removeEventListener('transitionend', schedule);
+      animatedStage?.removeEventListener('animationend', onAnimationEnd);
     };
   }, [items, band, lang]);
   return <div ref={host} className="template-story-stage" data-story-annotations={placed ? 'ready' : 'unavailable'}>
