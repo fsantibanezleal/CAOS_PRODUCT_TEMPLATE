@@ -10,13 +10,14 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
-from .config import REPO_ROOT, VERSION, Settings
+from .config import REPO_ROOT, Settings
 from .content_contract import default_contract
 from .routers.content import create_router, responses
 from .services.content import ContentStore
 from .services.contracts import ConfigurationError, ContentContract, NotFound, Unavailable
 
 LOGGER = logging.getLogger(__name__)
+HTTP_CONTRACT_VERSION = "2.0.0"
 
 ERROR_BODY = {"type": "object", "additionalProperties": False, "required": ["detail"],
               "properties": {"detail": {"type": "string", "minLength": 1}}}
@@ -36,7 +37,7 @@ def create_app(settings: Settings | None = None, contract: ContentContract | Non
     if any(binding.component in {"Health", "ErrorBody", "NotFoundBody", "UnavailableBody"}
            for binding in store.registry.bindings.values()):
         raise ConfigurationError("Content schema collides with transport component")
-    app = FastAPI(title="Product dormant API", version=VERSION, docs_url=None, redoc_url=None,
+    app = FastAPI(title="Product dormant API", version=HTTP_CONTRACT_VERSION, docs_url=None, redoc_url=None,
                   openapi_url=None, redirect_slashes=False)
     app.state.content_store = store
     app.add_middleware(GZipMiddleware, minimum_size=1024)

@@ -5,14 +5,17 @@ test re-declares a shape."""
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 import subprocess
 import sys
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+from urllib.parse import urljoin
 
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
+from referencing.exceptions import NoSuchResource
 from referencing.jsonschema import DRAFT202012
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -32,11 +35,85 @@ def load_json(path: str | Path) -> Any:
 
 @lru_cache(maxsize=None)
 def registry() -> Registry:
-    """Every schema file at BASE/schemas/<file> and the OpenAPI document at BASE/api.openapi.json."""
-    resources = [(f"{BASE}schemas/{f.name}", Resource.from_contents(load_json(f), default_specification=DRAFT202012))
-                 for f in sorted(SCHEMAS.glob("*.schema.json"))]
-    resources.append((f"{BASE}api.openapi.json", Resource.from_contents(load_json(OPENAPI), default_specification=DRAFT202012)))
-    return Registry().with_resources(resources)
+    """Explicit source and embedded resources only; retrieval is always denied."""
+    resources = {}
+
+    def add(uri, resource):
+        if uri in resources and resources[uri].contents != resource.contents:
+            raise ValueError("Conflicting local schema identity")
+        resources[uri] = resource
+
+    def children(resource, base):
+        identity = resource.id()
+        if identity is not None:
+            base = urljoin(base, identity)
+            add(base, resource)
+        for child in resource.subresources():
+            children(child, base)
+
+    for path in sorted(SCHEMAS.glob("*.schema.json")):
+        resource = Resource.from_contents(load_json(path), default_specification=DRAFT202012)
+        uri = f"{BASE}schemas/{path.name}"
+        add(uri, resource)
+        children(resource, uri)
+    document = _component_aliases(load_json(OPENAPI))
+    add(f"{BASE}api.openapi.json", Resource.from_contents(document, default_specification=DRAFT202012))
+    for schema in document.get("components", {}).get("schemas", {}).values():
+        children(Resource.from_contents(schema, default_specification=DRAFT202012), f"{BASE}api.openapi.json")
+
+    def deny(uri):
+        raise NoSuchResource(ref=uri)
+
+    return Registry(retrieve=deny).with_resources(resources.items()).crawl()
+
+
+def _component_aliases(document):
+    """Enter identified resources by URI, retaining their dynamic scope.
+
+    OpenAPI is not a JSON Schema root: its components do not become schema
+    subresources through ordinary JSON Schema crawling. Register them explicitly
+    and resolve transport component aliases to their actual resource IDs. This
+    private validation copy leaves raw documents and literal instance data exact.
+    """
+    document = deepcopy(document)
+    schemas = document.get("components", {}).get("schemas", {})
+    identities = {name: urljoin(f"{BASE}api.openapi.json", resource.id())
+                  for name, schema in schemas.items()
+                  if (resource := Resource.from_contents(schema, default_specification=DRAFT202012)).id() is not None}
+    roots = []
+
+    def collect(node, path=()):
+        if path == ("components", "schemas"):
+            roots.extend(node.values())
+        elif isinstance(node, dict):
+            for name, value in node.items():
+                if name in ("example", "examples") or name.startswith("x-"):
+                    continue
+                if name == "schema" and type(value) in (dict, bool):
+                    roots.append(value)
+                else:
+                    collect(value, (*path, name))
+        elif isinstance(node, list):
+            for value in node:
+                collect(value, path)
+
+    def aliases(resource):
+        node = resource.contents
+        if isinstance(node, dict):
+            ref = node.get("$ref", "")
+            prefix = "#/components/schemas/"
+            if isinstance(ref, str) and ref.startswith(prefix):
+                name, *suffix = ref[len(prefix):].split("/")
+                name = name.replace("~1", "/").replace("~0", "~")
+                if name in identities:
+                    node["$ref"] = identities[name] + ("#/" + "/".join(suffix) if suffix else "")
+        for child in resource.subresources():
+            aliases(child)
+
+    collect(document)
+    for root in roots:
+        aliases(Resource.from_contents(root, default_specification=DRAFT202012))
+    return document
 
 
 def _validator_for(ref: str) -> Draft202012Validator:
@@ -64,7 +141,10 @@ def _messages(v: Draft202012Validator, instance: Any) -> list[str]:
 
 def component_errors(name: str, instance: Any) -> list[str]:
     """Every way ``instance`` departs from the OpenAPI component ``name`` (for example UnavailableBody)."""
-    return _messages(_validator_for(f"{BASE}api.openapi.json#/components/schemas/{name}"), instance)
+    schema = load_json(OPENAPI)["components"]["schemas"][name]
+    identity = Resource.from_contents(schema, default_specification=DRAFT202012).id()
+    ref = urljoin(f"{BASE}api.openapi.json", identity) if identity is not None else f"{BASE}api.openapi.json#/components/schemas/{name}"
+    return _messages(_validator_for(ref), instance)
 
 
 def _escape(token: str) -> str:
@@ -78,8 +158,10 @@ def response_validator(path: str, method: str, status: int) -> Draft202012Valida
     A response given as ``{"$ref": "#/components/responses/X"}`` is followed; the body schema's own references
     (components, schema files) resolve through the registry."""
     doc = load_json(OPENAPI)
-    response = doc["paths"][path][method.lower()]["responses"][str(status)]
-    pointer = "/" + "/".join(_escape(t) for t in ("paths", path, method.lower(), "responses", str(status)))
+    responses = doc["paths"][path][method.lower()]["responses"]
+    key = str(status) if str(status) in responses else "default"
+    response = responses[key]
+    pointer = "/" + "/".join(_escape(t) for t in ("paths", path, method.lower(), "responses", key))
     if "$ref" in response:
         ref = response["$ref"]
         if not ref.startswith("#/"):

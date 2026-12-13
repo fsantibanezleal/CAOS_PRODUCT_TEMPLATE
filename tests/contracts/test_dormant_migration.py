@@ -175,3 +175,100 @@ syncBuiltinESMExports();process.on('exit',()=>fs.writeFileSync(process.env.NETWO
     (tmp_path / "candidate.stderr").write_bytes(candidate.stderr)
     assert candidate.returncode == 0, candidate.stderr.decode(errors="replace")
     assert read(tmp_path / "network.json")["attempts"] == []
+
+
+def actual_exporter():
+    import importlib.util
+    path = ROOT / "scripts/export_dormant_openapi.py"
+    assert path.is_file(), "the reviewed actual-app exporter API is absent"
+    spec = importlib.util.spec_from_file_location("dormant_openapi_exporter", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_exporter_is_the_actual_app_plus_exact_source_bindings(tmp_path):
+    exporter = actual_exporter()
+    target = tmp_path / "actual.openapi.json"
+    assert exporter.main(["--output", str(target)]) == 0
+    document = read(target)
+    manifest = document.pop("x-caos-source-schemas")
+    app = create_app()
+    assert document == app.openapi()
+    expected = [{"role": role, "component": binding.component,
+                 "path": binding.path.relative_to(CONTRACTS).as_posix(),
+                 "sha256": hashlib.sha256(binding.path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()}
+                for role, binding in sorted(app.state.content_store.registry.bindings.items())]
+    assert manifest == expected and len(manifest) == 4
+    assert exporter.main(["--check", "--output", str(target)]) == 0
+
+
+def test_exporter_check_refuses_hand_edited_metadata_with_matching_source_hashes(tmp_path, capsys):
+    exporter = actual_exporter()
+    target = tmp_path / "forged.openapi.json"
+    assert exporter.main(["--output", str(target)]) == 0
+    document = read(target)
+    original_manifest = deepcopy(document["x-caos-source-schemas"])
+    document["components"]["schemas"]["CaseIndex"]["properties"]["n_cases"]["type"] = "string"
+    target.write_text(json.dumps(document), encoding="utf-8")
+    assert read(target)["x-caos-source-schemas"] == original_manifest
+    assert exporter.main(["--check", "--output", str(target)]) == 1
+    assert "openapi: not current" in capsys.readouterr().out
+
+
+def test_exporter_source_manifest_refuses_aliases_and_changed_source_views(tmp_path):
+    from app.services.contracts import SchemaBinding, SchemaRegistry
+    exporter = actual_exporter()
+    original = create_app().state.content_store.registry
+    sources = tmp_path / "contracts"
+    sources.mkdir()
+    bindings = {}
+    for role, binding in original.bindings.items():
+        target = sources / binding.path.name
+        shutil.copy2(binding.path, target)
+        bindings[role] = SchemaBinding(target, binding.component)
+    registry = SchemaRegistry(bindings)
+    manifest = exporter.source_manifest(registry, sources)
+    assert len(manifest) == 4
+    path = bindings["index"].path
+    schema = read(path)
+    schema["properties"]["n_cases"]["type"] = "string"
+    path.write_text(json.dumps(schema), encoding="utf-8")
+    with pytest.raises(ValueError, match="changed"):
+        exporter.source_manifest(registry, sources)
+    shutil.copy2(original.bindings["index"].path, path)
+    bindings["artifact"] = SchemaBinding(path, "AliasedArtifact")
+    with pytest.raises(ValueError, match="Aliased"):
+        exporter.source_manifest(SchemaRegistry(bindings), sources)
+
+
+def test_shared_dynamic_resource_scope_matches_actual_runtime_refusal(monkeypatch, tmp_path):
+    from app.content_contract import ExampleContentContract
+    from app.services.contracts import SchemaBinding, Unavailable
+    tree, strict = tmp_path / "tree.json", tmp_path / "strict.json"
+    tree.write_text(json.dumps({"$id": "https://authored.invalid/tree", "$dynamicAnchor": "node", "type": "object",
+        "required": ["id"], "properties": {"id": {"type": "string"},
+        "children": {"type": "array", "items": {"$dynamicRef": "#node"}}}}), encoding="utf-8")
+    strict.write_text(json.dumps({"$id": "https://authored.invalid/strict", "$dynamicAnchor": "node",
+        "$ref": "https://authored.invalid/tree", "unevaluatedProperties": False}), encoding="utf-8")
+    bindings = dict.fromkeys(("index", "manifest", "artifact", "readiness"), SchemaBinding(strict, "StrictTree"))
+    bindings["tree"] = SchemaBinding(tree, "BaseTree")
+    app = create_app(contract=ExampleContentContract(schemas=bindings))
+    good = {"id": "authored"}
+    bad = {"id": "authored", "children": [{"id": "child", "extra": True}]}
+    runtime = app.state.content_store.registry
+    runtime.validate("index", good)
+    with pytest.raises(Unavailable):
+        runtime.validate("index", bad)
+    with use_actual_metadata_in_shared_validator(monkeypatch, tmp_path, app) as schemas:
+        assert schemas.response_errors("/api/cases", "get", 200, good) == []
+        assert schemas.response_errors("/api/cases", "get", 200, bad)
+        assert schemas.component_errors("StrictTree", good) == []
+        assert schemas.component_errors("StrictTree", bad)
+
+
+def test_shared_registry_refuses_unregistered_retrieval(monkeypatch, tmp_path):
+    from referencing.exceptions import Unresolvable
+    with use_actual_metadata_in_shared_validator(monkeypatch, tmp_path, create_app()) as schemas:
+        with pytest.raises(Unresolvable):
+            schemas.registry().resolver().lookup("https://unregistered.invalid/forbidden")
