@@ -183,6 +183,8 @@ jobs:
   web:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      CAOS_TEMP_ROOT: ${{ runner.workspace }}/_caos_data/_Temp/template-unit
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -197,6 +199,8 @@ jobs:
         run: cd frontend && npm ci
       - name: Build (copy the declared artifacts, type-check, bundle, materialise the routes)
         run: cd frontend && npm run build
+      - name: Prepare the explicit external unit-test data root
+        run: mkdir -p "$CAOS_TEMP_ROOT"
       - name: Unit tests (contract both ways, engine parity, artifact layer)
         run: cd frontend && npm test
       - name: Web baseline (tokens, classes, numbers, images, animation loops)

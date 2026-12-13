@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { appendFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve, sep, toNamespacedPath } from 'node:path';
+import { copyRegularTree } from './copy-regular-tree.mjs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { after, before, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -106,7 +107,7 @@ before(async () => {
   }
   const modules = join(stage, 'frontend', 'node_modules');
   progress('vendor-copy-start');
-  cpSync(toNamespacedPath(join(frontend, 'node_modules')), toNamespacedPath(modules), { recursive: true });
+  await copyRegularTree(join(frontend, 'node_modules'), modules);
   progress('vendor-copy-end');
   target = join(stage, 'frontend', 'src', 'lib', 'contract.gen.ts');
   input = join(stage, 'docs', 'contracts', 'api.openapi.json');
