@@ -52,19 +52,22 @@ test('adversarial: story callout leaders settle after a step change', async () =
   }
 });
 
-test('adversarial: mobile story annotations settle on the shell stage after navigation', async () => {
+test('adversarial: mobile story annotations settle across descendant motion and locale change', async () => {
   const server = await servePages(join(root, 'frontend/dist'), '/', 0);
   const browser = await chromium.launch({ headless: true, args: ['--no-proxy-server'] });
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     await page.addInitScript(() => {
-      localStorage.setItem('caos.lang', 'es');
-      localStorage.setItem('caos.theme', 'light');
+      localStorage.setItem('caos.lang', 'en');
+      localStorage.setItem('caos.theme', 'dark');
     });
-    await page.goto(`${server.url.replace(/\/$/, '')}/story/decision?case=EX02_epidemic`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${server.url.replace(/\/$/, '')}/story/phase?case=EX02_epidemic`, { waitUntil: 'domcontentloaded' });
     const ready = page.locator('.template-story-stage[data-story-annotations="ready"]');
     await ready.waitFor({ timeout: 15000 });
     assert.equal(await page.locator('[data-story] [data-caos-callout]').count(), 3);
+    await page.evaluate(() => localStorage.setItem('caos.lang', 'es'));
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await ready.waitFor({ timeout: 15000 });
     await page.locator('a[data-story-link="method"]').click();
     await page.locator('a[data-story-link="method"][aria-current="step"]').waitFor();
     await ready.waitFor({ timeout: 15000 });

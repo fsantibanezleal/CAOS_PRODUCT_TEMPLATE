@@ -21,7 +21,7 @@ export function StoryStage({ items, children, onBand }: {
     let queued = false, stopped = false;
     const observed = new Set<Element>();
     const animatedStage = stage.closest('.caos-story-stage');
-    const transitioning = () => animatedStage && [...animatedStage.getAnimations()].some(animation => animation.playState === 'running');
+    const transitioning = () => animatedStage && [...animatedStage.getAnimations({ subtree: true })].some(animation => animation.playState === 'running');
     const visible = (node: Element, box: DOMRect) => {
       if (!(box.width > 0 && box.height > 0)) return false;
       for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement) {
@@ -38,8 +38,7 @@ export function StoryStage({ items, children, onBand }: {
       queued = true;
       queueMicrotask(measure);
     };
-    const onAnimationEnd = (event: Event) => { if (event.target === animatedStage) schedule(); };
-    const onTransitionEnd = (event: Event) => { if (event.target === animatedStage) schedule(); };
+    const onStageMotionEnd = () => schedule();
     const resize = new ResizeObserver(schedule);
     const measure = () => {
       queued = false;
@@ -71,17 +70,19 @@ export function StoryStage({ items, children, onBand }: {
     document.fonts.addEventListener('loadingdone', schedule);
     void document.fonts.ready.then(schedule);
     stage.addEventListener('transitionend', schedule);
-    animatedStage?.addEventListener('transitionend', onTransitionEnd);
-    animatedStage?.addEventListener('transitioncancel', onTransitionEnd);
-    animatedStage?.addEventListener('animationend', onAnimationEnd);
+    animatedStage?.addEventListener('transitionend', onStageMotionEnd);
+    animatedStage?.addEventListener('transitioncancel', onStageMotionEnd);
+    animatedStage?.addEventListener('animationend', onStageMotionEnd);
+    animatedStage?.addEventListener('animationcancel', onStageMotionEnd);
     measure();
     return () => {
       stopped = true; resize.disconnect();
       document.fonts.removeEventListener('loadingdone', schedule);
       stage.removeEventListener('transitionend', schedule);
-      animatedStage?.removeEventListener('transitionend', onTransitionEnd);
-      animatedStage?.removeEventListener('transitioncancel', onTransitionEnd);
-      animatedStage?.removeEventListener('animationend', onAnimationEnd);
+      animatedStage?.removeEventListener('transitionend', onStageMotionEnd);
+      animatedStage?.removeEventListener('transitioncancel', onStageMotionEnd);
+      animatedStage?.removeEventListener('animationend', onStageMotionEnd);
+      animatedStage?.removeEventListener('animationcancel', onStageMotionEnd);
     };
   }, [itemSignature, lang]);
   return <div ref={host} className="template-story-stage" data-story-annotations={settled ? placed ? 'ready' : 'unavailable' : 'loading'} data-state={settled ? undefined : 'loading'}>
