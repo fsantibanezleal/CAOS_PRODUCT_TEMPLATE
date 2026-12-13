@@ -36,8 +36,15 @@ test('adversarial: story callout leaders settle after a step change', async () =
     await page.locator('a[data-story-link="phase"]').click();
     await page.locator('a[data-story-link="phase"][aria-current="step"]').waitFor();
     await page.waitForTimeout(3000);
-    const mutations = await page.evaluate(() => window.__storyLeaderMutations);
+    const result = await page.evaluate(() => ({
+      mutations: window.__storyLeaderMutations,
+      calls: document.querySelectorAll('[data-story] [data-caos-callout]').length,
+      stageAnimation: getComputedStyle(document.querySelector('[data-story] [data-stage]')).animationName,
+    }));
+    const { mutations } = result;
     assert.ok(mutations <= 15, `one step change caused ${mutations} leader-coordinate mutations in 3 seconds`);
+    assert.equal(result.calls, 3, 'the step keeps its three visible callouts');
+    assert.notEqual(result.stageAnimation, 'none', 'the story keeps its visible eased stage transition');
     assert.equal(await page.locator('.template-story-stage[data-story-annotations="ready"]').count(), 1, 'callout annotation stays available after settling');
   } finally {
     await browser.close();

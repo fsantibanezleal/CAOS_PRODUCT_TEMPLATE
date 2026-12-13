@@ -10,8 +10,11 @@ export function StoryStage({ items, children, onBand }: {
   const lang = useShellLang();
   const host = useRef<HTMLDivElement>(null);
   const drawing = useRef<HTMLDivElement>(null);
+  const bandValue = useRef(0);
   const [band, setBand] = useState(0);
   const [placed, setPlaced] = useState<SceneCalloutDef[] | null>(null);
+  const [settled, setSettled] = useState(false);
+  const itemSignature = JSON.stringify(items);
   useLayoutEffect(() => {
     const stage = host.current, scene = drawing.current;
     if (!stage || !scene) return;
@@ -30,10 +33,7 @@ export function StoryStage({ items, children, onBand }: {
       }
       return true;
     };
-    const schedule = () => {
-      if (stopped || frame || transitioning()) return;
-      frame = requestAnimationFrame(measure);
-    };
+    const schedule = () => { if (!stopped && !frame && !transitioning()) frame = requestAnimationFrame(measure); };
     const onAnimationEnd = (event: Event) => { if (event.target === animatedStage) schedule(); };
     const resize = new ResizeObserver(schedule);
     const measure = () => {
@@ -58,27 +58,33 @@ export function StoryStage({ items, children, onBand }: {
       for (const node of observed) if (!subjects.has(node)) { resize.unobserve(node); observed.delete(node); }
       for (const node of subjects) if (!observed.has(node)) { resize.observe(node); observed.add(node); }
       const complete = next.length === items.length && items.length === 3 ? next : null;
+      if (!complete && transitioning()) return;
+      setSettled(true);
       setPlaced(previous => JSON.stringify(previous) === JSON.stringify(complete) ? previous : complete);
     };
     resize.observe(stage); resize.observe(scene);
-    const mutation = new MutationObserver(schedule);
-    mutation.observe(scene, { childList: true, subtree: true, attributes: true, characterData: true });
     document.fonts.addEventListener('loadingdone', schedule);
     void document.fonts.ready.then(schedule);
     stage.addEventListener('transitionend', schedule);
     animatedStage?.addEventListener('animationend', onAnimationEnd);
     measure();
     return () => {
-      stopped = true; cancelAnimationFrame(frame); resize.disconnect(); mutation.disconnect();
+      stopped = true; cancelAnimationFrame(frame); resize.disconnect();
       document.fonts.removeEventListener('loadingdone', schedule);
       stage.removeEventListener('transitionend', schedule);
       animatedStage?.removeEventListener('animationend', onAnimationEnd);
     };
-  }, [items, band, lang]);
-  return <div ref={host} className="template-story-stage" data-story-annotations={placed ? 'ready' : 'unavailable'}>
+  }, [itemSignature, lang]);
+  return <div ref={host} className="template-story-stage" data-story-annotations={settled ? placed ? 'ready' : 'unavailable' : 'loading'} data-state={settled ? undefined : 'loading'}>
     <SceneCallouts items={placed ?? []} placement="header" className="template-story-callouts"
-      onLayout={({ bandHeight }) => { if (bandHeight > 0) { setBand(bandHeight); onBand?.(bandHeight); } }}/>
-    {!placed && <p className="template-story-annotation-state" role="status">{lang === 'es' ? 'Las anotaciones no están disponibles para esta vista.' : 'Annotations are unavailable for this view.'}</p>}
+      onLayout={({ bandHeight }) => {
+        if (bandHeight > 0 && Math.abs(bandValue.current - bandHeight) >= 0.5) {
+          bandValue.current = bandHeight;
+          setBand(bandHeight);
+          onBand?.(bandHeight);
+        }
+      }}/>
+    {!placed && <p className="template-story-annotation-state" role="status">{!settled ? (lang === 'es' ? 'Preparando las anotaciones de esta vista.' : 'Preparing annotations for this view.') : (lang === 'es' ? 'Las anotaciones no están disponibles para esta vista.' : 'Annotations are unavailable for this view.')}</p>}
     <div ref={drawing} className="template-story-drawing" style={band > 0 ? { paddingTop: band } : undefined}>{children}</div>
   </div>;
 }

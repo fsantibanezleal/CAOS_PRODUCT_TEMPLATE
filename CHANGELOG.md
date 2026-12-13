@@ -10,7 +10,7 @@ All notable changes to this template. Versions are X.XX.XXX; VERSION is the sing
 
 - Keep story plots within their flex cards at phone widths so the shared shell measures the actual stage rather than the SVG's intrinsic desktop width; add an owning browser check for plot-body containment.
 
-- Hold story callout projection through the shell's finite stage-entry animation, then remeasure once the stage is still; EX-026 guards the real leader-line mutation budget.
+- Recompute subject-anchored callouts from the story's semantic values and measured stage/subject sizes, without observing incidental chart DOM churn; EX-026 guards visible callouts and leader stability through step changes.
 
 - `check_version_coherence.py` admits an `## [Unreleased]` entry above the released version between releases, and refuses
   it on main (`GITHUB_REF`) or with `--release`. VERSION and the baked documents now move only with the release bake: a
