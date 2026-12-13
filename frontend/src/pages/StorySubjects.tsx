@@ -18,7 +18,7 @@ export function StoryStage({ items, children, onBand }: {
   useLayoutEffect(() => {
     const stage = host.current, scene = drawing.current;
     if (!stage || !scene) return;
-    let frame = 0, stopped = false;
+    let queued = false, stopped = false;
     const observed = new Set<Element>();
     const animatedStage = stage.closest('.caos-story-stage');
     const transitioning = () => animatedStage && [...animatedStage.getAnimations()].some(animation => animation.playState === 'running');
@@ -33,11 +33,15 @@ export function StoryStage({ items, children, onBand }: {
       }
       return true;
     };
-    const schedule = () => { if (!stopped && !frame && !transitioning()) frame = requestAnimationFrame(measure); };
+    const schedule = () => {
+      if (stopped || queued || transitioning()) return;
+      queued = true;
+      queueMicrotask(measure);
+    };
     const onAnimationEnd = (event: Event) => { if (event.target === animatedStage) schedule(); };
     const resize = new ResizeObserver(schedule);
     const measure = () => {
-      frame = 0;
+      queued = false;
       if (stopped) return;
       const stageBox = stage.getBoundingClientRect();
       const subjects = new Set<Element>();
@@ -69,7 +73,7 @@ export function StoryStage({ items, children, onBand }: {
     animatedStage?.addEventListener('animationend', onAnimationEnd);
     measure();
     return () => {
-      stopped = true; cancelAnimationFrame(frame); resize.disconnect();
+      stopped = true; resize.disconnect();
       document.fonts.removeEventListener('loadingdone', schedule);
       stage.removeEventListener('transitionend', schedule);
       animatedStage?.removeEventListener('animationend', onAnimationEnd);
