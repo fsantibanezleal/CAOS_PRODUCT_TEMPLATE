@@ -39,6 +39,7 @@ export function StoryStage({ items, children, onBand }: {
       queueMicrotask(measure);
     };
     const onAnimationEnd = (event: Event) => { if (event.target === animatedStage) schedule(); };
+    const onTransitionEnd = (event: Event) => { if (event.target === animatedStage) schedule(); };
     const resize = new ResizeObserver(schedule);
     const measure = () => {
       queued = false;
@@ -70,12 +71,16 @@ export function StoryStage({ items, children, onBand }: {
     document.fonts.addEventListener('loadingdone', schedule);
     void document.fonts.ready.then(schedule);
     stage.addEventListener('transitionend', schedule);
+    animatedStage?.addEventListener('transitionend', onTransitionEnd);
+    animatedStage?.addEventListener('transitioncancel', onTransitionEnd);
     animatedStage?.addEventListener('animationend', onAnimationEnd);
     measure();
     return () => {
       stopped = true; resize.disconnect();
       document.fonts.removeEventListener('loadingdone', schedule);
       stage.removeEventListener('transitionend', schedule);
+      animatedStage?.removeEventListener('transitionend', onTransitionEnd);
+      animatedStage?.removeEventListener('transitioncancel', onTransitionEnd);
       animatedStage?.removeEventListener('animationend', onAnimationEnd);
     };
   }, [itemSignature, lang]);
