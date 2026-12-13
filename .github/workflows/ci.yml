@@ -184,7 +184,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      CAOS_TEMP_ROOT: ${{ runner.workspace }}/_caos_data/_Temp/template-unit
+      CAOS_TEMP_ROOT: ${{ github.workspace }}/../_caos_data/_Temp/template-unit
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
