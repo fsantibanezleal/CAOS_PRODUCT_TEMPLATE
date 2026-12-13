@@ -22,6 +22,11 @@
   .template-story-drawing { padding-top: 130px; }
   .template-story-card { overflow: hidden; }
 }
+@media (max-width: 900px) {
+  /* The shell makes a filling plot non-flexing on narrow screens; bind its width to this card so Stage measures the
+     actual viewport instead of the figure's SVG min-content width (issue #197). Preserve desktop sizing stability. */
+  .template-story-card > * { width: 100%; min-width: 0; }
+}
 
 .template-phase-readout { margin: .2rem 0; padding: .4rem .65rem; border-left: 3px solid var(--color-accent); background: var(--color-surface-2); font-variant-numeric: tabular-nums; }
 
