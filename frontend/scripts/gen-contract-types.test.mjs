@@ -300,7 +300,7 @@ test('one hoisted definition name cannot silently overwrite a different definiti
   const before = readFileSync(target);
   const result = run('definition-collision');
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /definition text differs/);
+  assert.equal(result.stderr, 'Contract normalization: incompatible shared definition: text\n');
   assert.deepEqual(result.network, []);
   assert.deepEqual(readFileSync(target), before);
 });
