@@ -56,6 +56,15 @@ def export_document() -> dict:
     return document
 
 
+def check_document(path: Path):
+    info = regular_ancestors(path, directory=False)
+    if info.st_size > MAX_DOCUMENT_BYTES:
+        raise Unavailable("bounds")
+    with path.open("rb") as source:
+        raw = source.read(MAX_DOCUMENT_BYTES + 1)
+    return decode_json(raw)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=CONTRACTS / "api.openapi.json")
@@ -65,7 +74,7 @@ def main(argv=None) -> int:
         actual = export_document()
         if args.check:
             try:
-                current = decode_json(args.output.read_bytes())
+                current = check_document(args.output)
             except (OSError, Unavailable):
                 current = None
             if current != actual:

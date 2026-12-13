@@ -272,3 +272,109 @@ def test_shared_registry_refuses_unregistered_retrieval(monkeypatch, tmp_path):
     with use_actual_metadata_in_shared_validator(monkeypatch, tmp_path, create_app()) as schemas:
         with pytest.raises(Unresolvable):
             schemas.registry().resolver().lookup("https://unregistered.invalid/forbidden")
+
+
+def test_exporter_check_reads_a_valid_regular_output_with_a_bound(tmp_path, monkeypatch):
+    from app.services.contracts import MAX_DOCUMENT_BYTES
+    exporter = actual_exporter()
+    target = tmp_path / "bounded.openapi.json"
+    assert exporter.main(["--output", str(target)]) == 0
+    original, reads = Path.open, []
+
+    class ObservedInput:
+        def __init__(self, wrapped):
+            self.wrapped = wrapped
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.wrapped.close()
+
+        def read(self, size=-1):
+            reads.append(size)
+            assert 0 <= size <= MAX_DOCUMENT_BYTES + 1, "unbounded exporter check read"
+            return self.wrapped.read(size)
+
+    def observe(path, *args, **kwargs):
+        stream = original(path, *args, **kwargs)
+        mode = args[0] if args else kwargs.get("mode", "r")
+        return ObservedInput(stream) if path == target and mode == "rb" else stream
+
+    monkeypatch.setattr(Path, "open", observe)
+    assert exporter.main(["--check", "--output", str(target)]) == 0
+    assert reads == [MAX_DOCUMENT_BYTES + 1]
+
+
+def test_exporter_check_refuses_sparse_oversized_output_before_reading(tmp_path, monkeypatch):
+    from app.services.contracts import MAX_DOCUMENT_BYTES
+    exporter = actual_exporter()
+    target = tmp_path / "oversized.openapi.json"
+    with target.open("wb") as output:
+        output.truncate(MAX_DOCUMENT_BYTES + 1)  # no giant authored in-memory fixture
+    original, reads = Path.open, []
+
+    def refuse_read(path, *args, **kwargs):
+        mode = args[0] if args else kwargs.get("mode", "r")
+        if path == target and mode == "rb":
+            reads.append(True)
+            raise AssertionError("oversized output must be refused before opening")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", refuse_read)
+    assert exporter.main(["--check", "--output", str(target)]) == 1
+    assert reads == []
+
+
+def actual_provider_stamp():
+    import importlib.util
+    path = ROOT / "scripts/stamp_provider_readiness.py"
+    assert path.is_file(), "the reviewed structural metadata stamp API is absent"
+    spec = importlib.util.spec_from_file_location("structural_provider_stamp", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_provider_stamp_preserves_all_authored_state_and_product_fields():
+    stamp = actual_provider_stamp()
+    source = read(TREES[1] / "readiness.json")
+    original = deepcopy(source)
+    stamped = stamp.stamp_document(CONTRACTS / "catalog.md", source)
+    assert source == original and len(stamped["contracts"]) == 6
+    assert stamped["product_version"] == source["product_version"] == "0.00.000"
+    assert stamped["catalog_sha256"] == hashlib.sha256((CONTRACTS / "catalog.md").read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    normalized = deepcopy(stamped)
+    normalized["catalog_sha256"] = source["catalog_sha256"]
+    for row, old in zip(normalized["contracts"], source["contracts"], strict=True):
+        row["version"] = old["version"]
+    assert normalized == source
+
+
+def test_provider_stamp_cli_checks_currency_without_repairing_output(tmp_path):
+    stamp = actual_provider_stamp()
+    source = TREES[1] / "readiness.json"
+    before = source.read_bytes()
+    target = tmp_path / "provider.json"
+    options = ["--source", str(source), "--catalog", str(CONTRACTS / "catalog.md"), "--output", str(target)]
+    assert stamp.main(options) == 0 and stamp.main([*options, "--check"]) == 0
+    changed = read(target)
+    changed["catalog_sha256"] = "0" * 64
+    target.write_text(json.dumps(changed), encoding="utf-8")
+    corrupt_bytes = target.read_bytes()
+    assert stamp.main([*options, "--check"]) == 1
+    assert target.read_bytes() == corrupt_bytes and source.read_bytes() == before
+
+
+def test_provider_stamp_refuses_availability_upgrade_and_a_forced_self_row():
+    stamp = actual_provider_stamp()
+    source = read(TREES[1] / "readiness.json")
+    promoted = deepcopy(source)
+    next(row for row in promoted["contracts"] if row["id"] == "api").update(
+        state="available", provenance="real", reason=None)
+    with pytest.raises(ValueError, match="availability"):
+        stamp.stamp_document(CONTRACTS / "catalog.md", promoted)
+    self_row = deepcopy(source)
+    self_row["contracts"].append({**self_row["contracts"][0], "id": "readiness"})
+    with pytest.raises(ValueError, match="self-row"):
+        stamp.stamp_document(CONTRACTS / "catalog.md", self_row)
