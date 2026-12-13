@@ -409,3 +409,58 @@ test('source resources: closed options and descriptors refuse nonrecord and symb
   options.sourceResources[0][Symbol('unknown')] = true;
   assert.throws(() => normalizeContractDocument(input, undefined, options), /Contract normalization:.*sourceResources/u);
 });
+
+function differentBaseResourceFixture(collide) {
+  const raw = { type: 'object', properties: { value: { $ref: 'child.schema.json' }, local: { $ref: '#/properties/value' } } };
+  const names = ['A', 'B', 'ChildA', 'ChildB'];
+  const schemas = [raw, structuredClone(raw), { type: 'number' }, { type: 'string' }];
+  const paths = ['a/root.schema.json', 'b/root.schema.json', 'a/child.schema.json', 'b/child.schema.json'];
+  const aliases = [collide ? 'https://codegen.invalid/contracts/b/root.schema.json' : 'https://transport.invalid/A',
+    'https://transport.invalid/B', 'https://transport.invalid/ChildA', 'https://transport.invalid/ChildB'];
+  const input = document(Object.fromEntries(names.map((name, index) => [name, { $id: aliases[index], ...structuredClone(schemas[index]) }])));
+  const options = { sourceResources: names.map((component, index) => ({ component, sourcePath: paths[index],
+    schema: schemas[index], aliases: [aliases[index]] })) };
+  return { input, options };
+}
+
+function scopedOutputType(output, node) {
+  const seen = new Set();
+  while (node.$ref) {
+    assert.match(node.$ref, /^#\/components\/schemas\//u);
+    assert.ok(!seen.has(node.$ref), 'the authored positive must terminate');
+    seen.add(node.$ref);
+    node = fragmentTarget(output, node.$ref);
+  }
+  return node.type;
+}
+
+test('source resources: identical JSON in different bases cannot grant one URI two authorities', () => {
+  const { input, options } = differentBaseResourceFixture(true);
+  const before = JSON.stringify({ input, options });
+  assert.throws(() => normalizeContractDocument(input, undefined, options), /conflicting resource alias/u);
+  assert.equal(JSON.stringify({ input, options }), before);
+});
+
+test('source resources: identical JSON in different bases retains independent targets without a collision', () => {
+  const { input, options } = differentBaseResourceFixture(false);
+  const output = normalizeContractDocument(input, undefined, options);
+  assert.equal(scopedOutputType(output, output.components.schemas.A.properties.value), 'number');
+  assert.equal(scopedOutputType(output, output.components.schemas.A.properties.local), 'number');
+  assert.equal(scopedOutputType(output, output.components.schemas.B.properties.value), 'string');
+  assert.equal(scopedOutputType(output, output.components.schemas.B.properties.local), 'string');
+});
+
+test('source resources: multiple aliases of one owned node remain legitimate', () => {
+  const { input, options } = sourceResourceFixture();
+  options.sourceResources[0].aliases.push('https://aliases.invalid/root');
+  options.sourceResources[0].schema.properties.aliasSelected = { $ref: 'https://aliases.invalid/root#/properties/local' };
+  const output = normalizeContractDocument(input, undefined, options);
+  assert.equal(scopedOutputType(output, output.components.schemas.Root.properties.aliasSelected), 'object');
+});
+
+test('source resources: identical anchor JSON at different owned paths refuses ambiguous authority', () => {
+  const { input, options } = sourceResourceFixture();
+  options.sourceResources[0].schema.$defs.First = { $anchor: 'duplicate', type: 'number' };
+  options.sourceResources[0].schema.$defs.Second = { $anchor: 'duplicate', type: 'number' };
+  assert.throws(() => normalizeContractDocument(input, undefined, options), /conflicting anchor alias/u);
+});
