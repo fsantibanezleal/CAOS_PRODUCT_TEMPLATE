@@ -96,10 +96,14 @@ test('adversarial: a cold mobile decision step waits for all three late-rendered
     const result = await page.evaluate(() => ({
       unavailableFrames: window.__storyUnavailableFrames,
       callouts: document.querySelectorAll('[data-story] [data-caos-callout]').length,
+      metricControls: document.querySelectorAll('[data-stage-panel] .template-story-metric').length,
+      metricsInsideStage: document.querySelectorAll('[data-stage] .template-story-metric').length,
       subjects: ['v0', 'v30', 'v60'].map(id => document.querySelectorAll(`[data-bar="${id}"] > rect:not([data-bar-hit]), [data-bar="${id}"] > circle`).length),
     }));
     assert.equal(result.unavailableFrames, 0, 'the first chart layout never presents an unavailable state for declared subjects');
     assert.equal(result.callouts, 3, 'the comparison step retains all three scenario annotations');
+    assert.equal(result.metricControls, 1, 'the metric selector remains available in the evidence panel');
+    assert.equal(result.metricsInsideStage, 0, 'leader lines cannot cross the metric selector');
     assert.deepEqual(result.subjects, [1, 1, 1], 'each callout maps to exactly one rendered bar subject');
   } finally {
     await browser.close();

@@ -19,6 +19,7 @@ export function StoryStage({ items, children, onBand }: {
     const stage = host.current, scene = drawing.current;
     if (!stage || !scene) return;
     let queued = false, stopped = false;
+    let unavailableTimer: number | undefined;
     const observed = new Set<Element>();
     const animatedStage = stage.closest('.caos-story-stage');
     const transitioning = () => animatedStage && [...animatedStage.getAnimations({ subtree: true })].some(animation => animation.playState === 'running');
@@ -70,8 +71,14 @@ export function StoryStage({ items, children, onBand }: {
       if (!complete) {
         setSettled(false);
         setPlaced(null);
+        if (unavailableTimer === undefined) unavailableTimer = window.setTimeout(() => {
+          unavailableTimer = undefined;
+          if (!stopped) setSettled(true);
+        }, 3000);
         return;
       }
+      if (unavailableTimer !== undefined) window.clearTimeout(unavailableTimer);
+      unavailableTimer = undefined;
       setSettled(true);
       setPlaced(previous => JSON.stringify(previous) === JSON.stringify(complete) ? previous : complete);
     };
@@ -86,6 +93,7 @@ export function StoryStage({ items, children, onBand }: {
     measure();
     return () => {
       stopped = true; resize.disconnect(); mutations.disconnect();
+      if (unavailableTimer !== undefined) window.clearTimeout(unavailableTimer);
       document.fonts.removeEventListener('loadingdone', schedule);
       stage.removeEventListener('transitionend', schedule);
       animatedStage?.removeEventListener('transitionend', onStageMotionEnd);

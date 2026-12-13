@@ -239,6 +239,7 @@ try {
           }, fault); await settle(page);
           const refusal = await measure(page, initialSpecs, context);
           assert.ok(refusal.problems.length > 0, `${fault} subjects must fail, including when no cards render`);
+          await page.locator('[data-story-annotations="unavailable"]').waitFor({ timeout: 5000 });
           assert.equal(await page.locator('[data-story-annotations]').getAttribute('data-story-annotations'), 'unavailable');
           assert.ok(await page.locator('.template-story-drawing').evaluate((node, reserved) => Number.parseFloat(getComputedStyle(node).paddingTop) >= reserved - .5, reserved), 'a refused transient subject must retain the last valid header reservation');
           controls.push({ name: `${fault}-subject-refusal`, measurement: refusal });
