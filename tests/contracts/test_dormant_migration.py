@@ -343,7 +343,9 @@ def test_provider_stamp_preserves_all_authored_state_and_product_fields():
     original = deepcopy(source)
     stamped = stamp.stamp_document(CONTRACTS / "catalog.md", source)
     assert source == original and len(stamped["contracts"]) == 6
-    assert stamped["product_version"] == source["product_version"] == "0.00.000"
+    # The authored provider fixture has version zero, independently of VERSION.
+    fixture_version = f"{0}.{0:02d}.{0:03d}"
+    assert stamped["product_version"] == source["product_version"] == fixture_version
     assert stamped["catalog_sha256"] == hashlib.sha256((CONTRACTS / "catalog.md").read_bytes().replace(b"\r\n", b"\n")).hexdigest()
     normalized = deepcopy(stamped)
     normalized["catalog_sha256"] = source["catalog_sha256"]
