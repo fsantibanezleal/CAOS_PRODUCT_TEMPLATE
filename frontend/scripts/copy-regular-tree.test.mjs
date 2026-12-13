@@ -239,3 +239,30 @@ test('entirely empty ordinary tree copies without opening payload handles', asyn
   assert.equal(result.allocatedPayloadBytes, 0); assert.equal(observation.rows.length, 0);
   assert.deepEqual(await fs.readdir(item.destination), []);
 });
+
+test('adversarial: same-size source replacement refuses before output acquisition', async () => {
+  const item = await fixture();
+  const source = join(item.source, 'f0'), replacement = join(item.root, 'replacement'), retained = join(item.root, 'retained-original');
+  const originalBytes = await fs.readFile(source), originalInfo = await fs.stat(source, { bigint: true });
+  await fs.writeFile(replacement, originalBytes);
+  const observation = track(), open = observation.io.open;
+  let replaced = false;
+  observation.io.open = async (path, flags, mode) => {
+    if (!replaced && path === source && flags === 'r') {
+      await fs.rename(source, retained);
+      await fs.rename(replacement, source);
+      replaced = true;
+    }
+    return open(path, flags, mode);
+  };
+  await assert.rejects(copyRegularTree(item.source, item.destination, { io: observation.io }),
+    error => /source changed before open/.test(messages(error)));
+  assert.equal(replaced, true);
+  assert.notEqual((await fs.stat(source, { bigint: true })).ino, originalInfo.ino);
+  assert.equal((await fs.stat(source)).size, originalBytes.length);
+  assert.deepEqual(await fs.readFile(source), originalBytes);
+  assert.deepEqual(await fs.readFile(retained), originalBytes);
+  assert.equal(observation.rows.length, 1);
+  assert.equal(observation.rows[0].flags, 'r');
+  assertClosed(observation);
+});
