@@ -136,6 +136,7 @@ def test_actual_codegen_accepts_current_source_verified_embedded_metadata(tmp_pa
     assert shutil.disk_usage(tmp_path).free > 20 * 1024 ** 3
     stage = tmp_path / "stage"
     for relative in ("frontend/package.json", "frontend/scripts/gen-contract-types.mjs",
+                     "frontend/scripts/normalize-contract-document.mjs",
                      "frontend/scripts/codegen-compatibility.mjs", "docs/contracts/api.openapi.json"):
         target = stage / relative
         target.parent.mkdir(parents=True, exist_ok=True)

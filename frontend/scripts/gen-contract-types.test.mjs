@@ -49,7 +49,7 @@ async function vendorSnapshot() {
   const modules = join(stage, 'frontend', 'node_modules');
   assert.ok(!lstatSync(modules).isSymbolicLink() && realpathSync.native(modules) === resolve(modules), 'redirected vendor root');
   visit(modules);
-  for (const name of ['package.json', 'scripts/gen-contract-types.mjs', 'scripts/codegen-compatibility.mjs']) {
+  for (const name of ['package.json', 'scripts/gen-contract-types.mjs', 'scripts/normalize-contract-document.mjs', 'scripts/codegen-compatibility.mjs']) {
     assert.ok(admit(join(stage, 'frontend', name), name).isFile(), `nonregular copied source: ${name}`);
   }
   let next = 0;
@@ -99,7 +99,7 @@ before(async () => {
   base = mkdtempSync(join(temporary, 'type-projection-'));
   progress('setup-start');
   stage = join(base, 'stage');
-  for (const relative of ['package.json', 'scripts/gen-contract-types.mjs', 'scripts/codegen-compatibility.mjs']) {
+  for (const relative of ['package.json', 'scripts/gen-contract-types.mjs', 'scripts/normalize-contract-document.mjs', 'scripts/codegen-compatibility.mjs']) {
     const destination = join(stage, 'frontend', relative);
     mkdirSync(dirname(destination), { recursive: true });
     cpSync(join(frontend, relative), destination);
