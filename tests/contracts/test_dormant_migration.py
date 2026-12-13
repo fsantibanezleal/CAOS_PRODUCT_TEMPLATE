@@ -379,3 +379,60 @@ def test_provider_stamp_refuses_availability_upgrade_and_a_forced_self_row():
     self_row["contracts"].append({**self_row["contracts"][0], "id": "readiness"})
     with pytest.raises(ValueError, match="self-row"):
         stamp.stamp_document(CONTRACTS / "catalog.md", self_row)
+
+
+@pytest.mark.parametrize("mutation", (
+    "parameter-schema", "parameter-required", "parameter-location",
+    "response-schema", "response-status", "response-body",
+))
+def test_adversarial_actual_metadata_parameter_and_response_mutations(tmp_path, capsys, mutation):
+    """Real exported metadata comparison must reject each independent contract drift."""
+    exporter = actual_exporter()
+    target = tmp_path / "metadata-parity.openapi.json"
+    assert exporter.main(["--output", str(target)]) == 0
+    baseline_raw = target.read_bytes()
+    baseline = read(target)
+    actual = create_app().openapi()
+    assert baseline["paths"] == actual["paths"]
+    assert baseline["components"] == actual["components"]
+    assert exporter.main(["--check", "--output", str(target)]) == 0
+    assert "openapi: current" in capsys.readouterr().out
+
+    document = deepcopy(baseline)
+    manifest_operations = [operations["get"] for operations in document["paths"].values()
+                           if operations.get("get", {}).get("operationId") == "getManifest"]
+    assert len(manifest_operations) == 1
+    operation = manifest_operations[0]
+    parameters = [parameter for parameter in operation["parameters"] if parameter["in"] == "path"]
+    assert len(parameters) == 1 and parameters[0]["required"] is True
+    assert parameters[0]["schema"]["type"] == "string"
+    assert "200" in operation["responses"] and "418" not in operation["responses"]
+
+    if mutation == "parameter-schema":
+        parameters[0]["schema"]["type"] = "integer"
+    elif mutation == "parameter-required":
+        parameters[0]["required"] = False
+    elif mutation == "parameter-location":
+        parameters[0]["in"] = "query"
+    elif mutation == "response-schema":
+        operation["responses"]["200"]["content"]["application/json"]["schema"] = {"type": "string"}
+    elif mutation == "response-status":
+        operation["responses"]["418"] = operation["responses"].pop("200")
+    else:
+        assert mutation == "response-body"
+        component = document["components"]["schemas"]["CaseManifest"]
+        assert component["properties"]["case_id"]["type"] == "string"
+        component["properties"]["case_id"]["type"] = "integer"
+
+    assert document != baseline
+    assert document["x-caos-source-schemas"] == baseline["x-caos-source-schemas"]
+    target.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
+    mutated_raw = target.read_bytes()
+    assert exporter.main(["--check", "--output", str(target)]) == 1
+    message = capsys.readouterr().out
+    assert "openapi: not current" in message and "openapi: refused" not in message
+    assert target.read_bytes() == mutated_raw, "check must not repair the planted metadata"
+    target.write_bytes(baseline_raw)
+    assert exporter.main(["--check", "--output", str(target)]) == 0
+    assert target.read_bytes() == baseline_raw
+    assert "openapi: current" in capsys.readouterr().out

@@ -1221,3 +1221,741 @@ def test_effective_facets_keep_raw_views_literal_data_and_existing_pointer_indic
     assert metadata["AuthoredFixture"]["properties"]["literal"]["const"] == literal
     assert (tmp_path / "authored.schema.json").read_bytes() == source_raw
     assert list(metadata_validator({"components": {"schemas": metadata}}, "AuthoredFixture").iter_errors(value)) == []
+
+
+
+def _coverage_role(root, role):
+    """Actual foreign-adapter role path, route and store method."""
+    return {
+        "index": (root / "manifests/index.json", "/api/cases", "index", ()),
+        "manifest": (root / "manifests/LOT_A.json", "/api/cases/LOT_A/manifest", "manifest", ("LOT_A",)),
+        "artifact": (root / "payloads/a.json", "/api/artifacts/payloads/a.json", "artifact", ("payloads/a.json",)),
+        "readiness": (root / "readiness.json", "/api/readiness", "readiness", ()),
+    }[role]
+
+
+def _coverage_write_role(root, role, raw):
+    """Keep real authored artifact integrity coherent to reach the intended fault."""
+    import hashlib
+    path = _coverage_role(root, role)[0]
+    path.write_bytes(raw)
+    if role == "artifact":
+        manifest_path = root / "manifests/LOT_A.json"
+        manifest = read_json(manifest_path)
+        manifest["artifacts"][0].update(bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+        write_json(manifest_path, manifest)
+
+
+@pytest.mark.parametrize("role", ("index", "manifest", "artifact", "readiness"))
+@pytest.mark.parametrize("fault", ("extra", "missing", "wrong-type", "schema-json", "schema-keyword", "schema-reference"))
+def test_adversarial_schema_and_adapter_admission(tmp_path, monkeypatch, role, fault):
+    from copy import deepcopy
+    import http.client
+    import socket
+    import urllib.request
+    from app.config import Settings
+    from app.services.contracts import ConfigurationError, Unavailable
+
+    root, contract = authored_tree(tmp_path)
+    path, url, method, arguments = _coverage_role(root, role)
+    with explicit_client(root, contract) as client:
+        assert client.get(url).status_code == 200
+        store = client.app.state.content_store
+        if not fault.startswith("schema-"):
+            value = deepcopy(read_json(path))
+            field = {"index": "count", "manifest": "id", "artifact": "value", "readiness": "state"}[role]
+            if fault == "extra":
+                value["unregistered"] = True
+            elif fault == "missing":
+                del value[field]
+            else:
+                value[field] = []
+            _coverage_write_role(root, role, (json.dumps(value) + "\n").encode())
+            with pytest.raises(Unavailable) as failure:
+                getattr(store, method)(*arguments)
+            assert failure.value.code == "schema"
+            assert_unavailable(client.get(url))
+            return
+
+    schema_path = contract.schemas[role].path
+    if fault == "schema-json":
+        schema_path.write_bytes(b"{")
+    else:
+        schema = read_json(schema_path)
+        if fault == "schema-keyword":
+            schema["type"] = 17
+        else:
+            schema = {"$id": schema["$id"], "$ref": "https://unregistered.invalid/no-schema"}
+        write_json(schema_path, schema)
+    attempts = []
+
+    def no_retrieval(*_args, **_kwargs):
+        attempts.append(True)
+        raise AssertionError("configuration must not retrieve a network schema")
+
+    with monkeypatch.context() as ports:
+        ports.setattr(socket, "create_connection", no_retrieval)
+        ports.setattr(urllib.request, "urlopen", no_retrieval)
+        ports.setattr(http.client.HTTPConnection, "connect", no_retrieval)
+        with pytest.raises(ConfigurationError):
+            create_app(settings=Settings(data_dir=str(root)), contract=contract)
+    assert attempts == []
+
+
+def test_adversarial_numeric_and_json_domain(tmp_path):
+    from app.services.contracts import MAX_INTEGER, Unavailable, decode_json, validate_json_domain
+
+    registry = foundation_registry(tmp_path, {"type": "object", "required": ["i", "n"],
+        "additionalProperties": False, "properties": {"i": {"type": "integer"}, "n": {"type": "number"}}})
+    for token in (str(-MAX_INTEGER).encode(), str(MAX_INTEGER).encode()):
+        assert type(decode_json(token)) is int
+        registry.validate("artifact", {"i": decode_json(token), "n": 0.125})
+    for token in (b"0.125", b"9007199254740992.0", b"1e300"):
+        value = decode_json(token)
+        assert type(value) is float
+        registry.validate("artifact", {"i": 1.0, "n": value})
+    for wrong in (True, 1.5, -9007199254740992.0, 9007199254740992.0, 1e300):
+        with pytest.raises(Unavailable) as failure:
+            registry.validate("artifact", {"i": wrong, "n": 1e300})
+        assert failure.value.code == "schema"
+    for raw in (b"9007199254740992", b"-9007199254740992", b"\xff", b"\xef\xbb\xbf{}",
+                b'{"x":1,"\\u0078":2}', b"NaN", b"Infinity", b"-Infinity", b"1e309",
+                b'{"value":"\\ud800"}', b'{"\\udfff":0}'):
+        with pytest.raises(Unavailable) as failure:
+            decode_json(raw)
+        assert failure.value.code == "json"
+    assert decode_json(b"[" * 128 + b"0" + b"]" * 128) is not None
+    with pytest.raises(Unavailable):
+        decode_json(b"[" * 129 + b"0" + b"]" * 129)
+    cycle = []
+    cycle.append(cycle)
+    with pytest.raises(Unavailable):
+        validate_json_domain(cycle)
+
+
+def test_adversarial_portable_paths_and_redirects(tmp_path, monkeypatch):
+    from copy import deepcopy
+    from types import SimpleNamespace
+    from app.services import content
+    from app.services.contracts import NotFound, Unavailable
+
+    root, contract = authored_tree(tmp_path)
+    with explicit_client(root, contract) as client:
+        store = client.app.state.content_store
+        assert client.get("/api/artifacts/payloads/a.json").status_code == 200
+        opened, original_open = [], content.os.open
+
+        def observe_open(path, *args, **kwargs):
+            opened.append(Path(path))
+            return original_open(path, *args, **kwargs)
+
+        with monkeypatch.context() as ports:
+            ports.setattr(content.os, "open", observe_open)
+            for relative in ("", "../outside.json", "payloads/../a.json", "/absolute.json", "Z:/escape.json",
+                             "payloads\\a.json", "payloads/%2e.json", "payloads/%252e.json", "NUL.json",
+                             "con/item.json", "payloads/a..", "payloads/a.json ", "payloads/a.txt",
+                             "payloads//a.json", "payloads/./a.json", "payloads/a\x00.json"):
+                opened.clear()
+                with pytest.raises(NotFound):
+                    store.artifact(relative)
+                assert opened == [], relative
+        index_path = root / "manifests/index.json"
+        baseline = read_json(index_path)
+        for alias in ("case-id", "manifest-path"):
+            candidate = deepcopy(baseline)
+            candidate["count"] = 2
+            candidate["entries"].append({"key": "lot_a" if alias == "case-id" else "LOT_B",
+                                         "document": "manifests/other.json" if alias == "case-id" else "manifests/lot_a.json"})
+            store.registry.validate("index", candidate)
+            write_json(index_path, candidate)
+            with pytest.raises(Unavailable) as failure:
+                store.index()
+            assert failure.value.code == "inventory"
+            write_json(index_path, baseline)
+            assert client.get("/api/cases").status_code == 200
+        for redirect in (root / "payloads", root / "payloads/a.json"):
+            original_lstat, flagged = Path.lstat, []
+
+            def observe_lstat(path, *args, **kwargs):
+                info = original_lstat(path, *args, **kwargs)
+                if path == redirect:
+                    flagged.append(path)
+                    values = {name: getattr(info, name) for name in dir(info) if name.startswith("st_")}
+                    values["st_file_attributes"] = getattr(info, "st_file_attributes", 0) | 0x400
+                    return SimpleNamespace(**values)
+                return info
+
+            opened.clear()
+            with monkeypatch.context() as ports:
+                ports.setattr(Path, "lstat", observe_lstat)
+                ports.setattr(content.os, "open", observe_open)
+                with pytest.raises(Unavailable) as failure:
+                    store.artifact("payloads/a.json")
+                assert failure.value.code == "path"
+            assert flagged and root / "payloads/a.json" not in opened
+            assert client.get("/api/artifacts/payloads/a.json").status_code == 200
+
+
+@pytest.mark.parametrize("role", ("index", "manifest", "artifact", "readiness"))
+@pytest.mark.parametrize("fault", ("missing", "read-error", "json", "schema", "changed"))
+def test_adversarial_missing_corrupt_and_changed_documents(tmp_path, monkeypatch, role, fault):
+    from app.services import content
+    from app.services.contracts import Unavailable
+
+    root, contract = authored_tree(tmp_path)
+    path, url, method, arguments = _coverage_role(root, role)
+    with explicit_client(root, contract) as client:
+        store = client.app.state.content_store
+        assert client.get(url).status_code == 200
+        baseline_raw = path.read_bytes()
+        expected = {"missing": "missing", "read-error": "io", "json": "json", "schema": "schema", "changed": "changed"}[fault]
+        primary = PermissionError("authored private read refusal " + str(path))
+        requested, streams, mutations = [], [], []
+        original_open, original_fdopen = content.os.open, content.os.fdopen
+        selected_descriptors = set()
+
+        def observe_open(target, *args, **kwargs):
+            if Path(target) == path:
+                requested.append(path)
+                if fault == "read-error":
+                    raise primary
+            descriptor = original_open(target, *args, **kwargs)
+            if Path(target) == path:
+                selected_descriptors.add(descriptor)
+            return descriptor
+
+        class ChangedStream:
+            def __init__(self, wrapped):
+                self.wrapped, self.descriptor, self.closes = wrapped, wrapped.fileno(), 0
+                streams.append(self)
+
+            def fileno(self):
+                return self.descriptor
+
+            def read(self, bound):
+                raw = self.wrapped.read(bound)
+                with path.open("ab") as output:
+                    output.write(b" ")
+                mutations.append(bound)
+                return raw
+
+            def close(self):
+                self.closes += 1
+                try:
+                    self.wrapped.close()
+                finally:
+                    selected_descriptors.discard(self.descriptor)
+
+        def observe_fdopen(descriptor, *args, **kwargs):
+            stream = original_fdopen(descriptor, *args, **kwargs)
+            return ChangedStream(stream) if descriptor in selected_descriptors else stream
+
+        if fault == "missing":
+            path.unlink()
+        elif fault == "json":
+            _coverage_write_role(root, role, b"{")
+        elif fault == "schema":
+            _coverage_write_role(root, role, b'{"unregistered":true}')
+        with monkeypatch.context() as ports:
+            if fault in ("read-error", "changed"):
+                ports.setattr(content.os, "open", observe_open)
+            if fault == "changed":
+                ports.setattr(content.os, "fdopen", observe_fdopen)
+            with pytest.raises(Unavailable) as failure:
+                getattr(store, method)(*arguments)
+            assert failure.value.code == expected
+            if fault == "read-error":
+                assert failure.value.__cause__ is primary
+            if fault == "changed":
+                path.write_bytes(baseline_raw)
+            response = client.get(url)
+            assert_unavailable(response)
+            assert str(path) not in response.text and "authored private" not in response.text
+        if fault == "read-error":
+            assert requested == [path, path]
+        if fault == "changed":
+            assert len(mutations) == len(streams) == 2
+            assert all(stream.closes == 1 and stream.wrapped.closed for stream in streams)
+            assert selected_descriptors == set()
+
+
+def test_adversarial_corrupt_inventory_propagation(bake):
+    from app.config import Settings
+
+    index = read_json(bake / "manifests/index.json")
+    assert len(index["cases"]) == 5
+    broken, healthy = index["cases"][:2]
+    broken_path = bake / broken["manifest_path"]
+    broken_raw = broken_path.read_bytes()
+    healthy_path = read_json(bake / healthy["manifest_path"])["artifact"]["path"]
+    known, unknown = "/api/artifacts/" + healthy_path, "/api/artifacts/unindexed/unknown.json"
+    with TestClient(create_app(settings=Settings(data_dir=str(bake))), raise_server_exceptions=False) as client:
+        assert client.get(known).status_code == 200 and client.get(unknown).status_code == 404
+        broken_path.write_bytes(b"{")
+        assert client.get("/api/cases").status_code == 200
+        assert client.get(f"/api/cases/{healthy['case_id']}/manifest").status_code == 200
+        assert client.get("/api/readiness").status_code == 200
+        assert_unavailable(client.get(known))
+        assert_unavailable(client.get(unknown))
+        broken_path.write_bytes(broken_raw)
+        assert client.get(known).status_code == 200 and client.get(unknown).status_code == 404
+        (bake / healthy_path).unlink()
+        assert_unavailable(client.get(known))
+
+
+
+def test_adversarial_raw_byte_integrity(tmp_path, bake, monkeypatch):
+    import hashlib
+    from app.config import Settings
+    from app.services import content
+    from app.services.contracts import Unavailable
+
+    root, contract = authored_tree(tmp_path)
+    path = root / "payloads/a.json"
+    manifest_path = root / "manifests/LOT_A.json"
+    with explicit_client(root, contract) as client:
+        raw = path.read_bytes()
+        assert client.get("/api/artifacts/payloads/a.json").content == raw
+        value = read_json(path)
+        reordered = (json.dumps({"value": value["value"], "id": value["id"]}) + "\n").encode()
+        assert reordered != raw and len(reordered) == len(raw) and json.loads(reordered) == value
+        path.write_bytes(reordered)
+        with pytest.raises(Unavailable) as failure:
+            client.app.state.content_store.artifact("payloads/a.json")
+        assert failure.value.code == "integrity"
+        assert_unavailable(client.get("/api/artifacts/payloads/a.json"))
+        manifest = read_json(manifest_path)
+        manifest["artifacts"][0]["sha256"] = hashlib.sha256(reordered).hexdigest()
+        write_json(manifest_path, manifest)
+        assert client.get("/api/artifacts/payloads/a.json").content == reordered
+        original_open, original_fdopen, original_fstat = content.os.open, content.os.fdopen, content.os.fstat
+        selected_descriptors, reads, stats, streams = set(), [], [], []
+
+        def observe_open(target, *args, **kwargs):
+            descriptor = original_open(target, *args, **kwargs)
+            if Path(target) == path:
+                selected_descriptors.add(descriptor)
+            return descriptor
+
+        def observe_fstat(descriptor):
+            info = original_fstat(descriptor)
+            if descriptor in selected_descriptors:
+                stats.append((info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+            return info
+
+        class ObservedStream:
+            def __init__(self, wrapped):
+                self.wrapped, self.descriptor, self.closes = wrapped, wrapped.fileno(), 0
+                streams.append(self)
+
+            def fileno(self):
+                return self.descriptor
+
+            def read(self, bound):
+                reads.append(bound)
+                return self.wrapped.read(bound)
+
+            def close(self):
+                self.closes += 1
+                try:
+                    self.wrapped.close()
+                finally:
+                    selected_descriptors.discard(self.descriptor)
+
+        def observe_fdopen(descriptor, *args, **kwargs):
+            stream = original_fdopen(descriptor, *args, **kwargs)
+            return ObservedStream(stream) if descriptor in selected_descriptors else stream
+
+        with monkeypatch.context() as ports:
+            ports.setattr(content.os, "open", observe_open)
+            ports.setattr(content.os, "fdopen", observe_fdopen)
+            ports.setattr(content.os, "fstat", observe_fstat)
+            response = client.get("/api/artifacts/payloads/a.json", headers={"Accept-Encoding": "identity"})
+        assert response.status_code == 200 and response.content == reordered
+        assert reads == [contract.limits.artifact_bytes + 1]
+        assert len(stats) == 2 and stats[0] == stats[1]
+        assert len(streams) == 1 and streams[0].closes == 1 and streams[0].wrapped.closed
+        assert selected_descriptors == set()
+        assert hashlib.sha256(response.content).hexdigest() == manifest["artifacts"][0]["sha256"]
+    with TestClient(create_app(settings=Settings(data_dir=str(bake))), raise_server_exceptions=False) as client:
+        manifest = read_json(selected(bake)[0])
+        pointer = client.app.state.content_store.contract.artifacts(manifest)[0]
+        assert pointer.sha256 is None, "manifest4 defines size-only integrity"
+        stored = selected(bake)[2].read_bytes()
+        plain = client.get(artifact_request(bake), headers={"Accept-Encoding": "identity"})
+        compressed = client.get(artifact_request(bake), headers={"Accept-Encoding": "gzip"})
+        assert plain.status_code == compressed.status_code == 200
+        assert len(stored) > 1024 and compressed.headers["content-encoding"] == "gzip"
+        assert "content-encoding" not in plain.headers
+        assert plain.content == compressed.content == stored
+
+
+def _coverage_response_schema(document, path, status, value):
+    """Validate the real status against its own operation's actual schema."""
+    responses = document["paths"][path]["get"]["responses"]
+    response = responses[str(status)] if str(status) in responses else responses["default"]
+    reference = response["content"]["application/json"]["schema"]["$ref"]
+    component = reference.rsplit("/", 1)[1]
+    schema = document["components"]["schemas"][component]
+    validator = metadata_validator(document, component) if "$id" in schema else Draft202012Validator(schema)
+    assert list(validator.iter_errors(value)) == [], (path, status, value)
+
+
+def test_adversarial_all_status_envelopes(bake, tmp_path):
+    from app.config import Settings
+    from app.routers.content import get_store
+
+    app = create_app(settings=Settings(data_dir=str(bake)))
+    entry = read_json(bake / "manifests/index.json")["cases"][0]
+    manifest = read_json(bake / entry["manifest_path"])
+    document = app.openapi()
+    assert mounted_operations(app) == {(path, "GET") for path in document["paths"]}
+    assert len(document["paths"]) == 6
+    routes = {path: path.replace("{case_id}", entry["case_id"]).replace("{rel_path}", manifest["artifact"]["path"])
+              for path in document["paths"]}
+    with TestClient(app, raise_server_exceptions=False) as client:
+        for schema_path, url in routes.items():
+            good = client.get(url)
+            assert good.status_code == 200
+            _coverage_response_schema(document, schema_path, 200, good.json())
+            for method in ("POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE"):
+                response = client.request(method, url)
+                assert response.status_code == 405 and response.headers["allow"] == "GET"
+                if method == "HEAD":
+                    assert response.content == b""
+                    assert response.headers["content-type"].startswith("application/json")
+                else:
+                    assert response.json() == {"detail": "Method Not Allowed"}
+                    _coverage_response_schema(document, schema_path, 405, response.json())
+        for url in ("/docs", "/redoc", "/openapi.json", "/api/cases/", "/not-a-route"):
+            response = client.get(url, follow_redirects=False)
+            assert response.status_code == 404 and response.json() == {"detail": "Not Found"}
+            assert component_errors("NotFoundBody", response.json()) == []
+        response = client.get("/api/cases/unknown/manifest")
+        assert response.status_code == 404 and response.json() == {"detail": "unknown case"}
+        _coverage_response_schema(document, "/api/cases/{case_id}/manifest", 404, response.json())
+        response = client.options("/api/cases", headers={"Origin": "https://authored.invalid",
+                                  "Access-Control-Request-Method": "GET"})
+        assert response.status_code == 405 and "access-control-allow-origin" not in response.headers
+        response = client.get("/api/artifacts/" + manifest["artifact"]["path"],
+                              params={"unregistered": "value"}, headers={"Range": "bytes=0-3", "Accept-Encoding": "identity"})
+        assert response.status_code == 200 and "content-range" not in response.headers
+        assert response.content == (bake / manifest["artifact"]["path"]).read_bytes()
+
+        def integer_dependency(probe: int):
+            return app.state.content_store
+
+        app.dependency_overrides[get_store] = integer_dependency
+        try:
+            assert client.get("/api/cases?probe=1").status_code == 200
+            response = client.get("/api/cases?probe=not-an-integer")
+            assert response.status_code == 422 and response.json() == {"detail": "invalid request"}
+            _coverage_response_schema(document, "/api/cases", 422, response.json())
+
+            def programmer_failure():
+                raise RuntimeError("authored private path " + str(bake))
+
+            app.dependency_overrides[get_store] = programmer_failure
+            response = client.get("/api/cases")
+            assert response.status_code == 500 and response.json() == {"detail": "internal server error"}
+            assert str(bake) not in response.text and "authored private" not in response.text
+            _coverage_response_schema(document, "/api/cases", 500, response.json())
+        finally:
+            app.dependency_overrides.clear()
+    empty = tmp_path / "empty-root"
+    empty.mkdir()
+    with TestClient(create_app(settings=Settings(data_dir=str(empty))), raise_server_exceptions=False) as client:
+        for schema_path, url in routes.items():
+            if schema_path.startswith("/api/"):
+                response = client.get(url)
+                assert_unavailable(response)
+                _coverage_response_schema(document, schema_path, 503, response.json())
+
+
+@pytest.mark.parametrize("provider", ("bake", "provider", "plural"))
+def test_adversarial_provider_bake_and_plural_swaps(tmp_path, bake, tree, provider):
+    import hashlib
+    from app.config import Settings
+
+    if provider == "plural":
+        root, contract = authored_tree(tmp_path)
+        app = create_app(settings=Settings(data_dir=str(root)), contract=contract)
+    else:
+        root = bake if provider == "bake" else tree
+        app = create_app(settings=Settings(data_dir=str(root)))
+    store, adapter = app.state.content_store, app.state.content_store.contract
+    with TestClient(app, raise_server_exceptions=False) as client:
+        index = store.index()
+        pointers = adapter.cases(index.value)
+        assert len(pointers) == (5 if provider == "bake" else 1)
+        assert client.get("/api/cases").content == index.raw
+        declarations = []
+        for pointer in pointers:
+            manifest = store.manifest(pointer.case_id)
+            assert client.get(f"/api/cases/{pointer.case_id}/manifest").content == manifest.raw
+            for declaration in adapter.artifacts(manifest.value):
+                document = store.artifact(declaration.path)
+                response = client.get("/api/artifacts/" + declaration.path)
+                assert response.status_code == 200 and response.content == document.raw == (root / declaration.path).read_bytes()
+                declarations.append(declaration.path)
+        assert len(declarations) == (2 if provider == "plural" else len(pointers))
+        assert client.get("/api/readiness").content == store.readiness().raw
+        selected_pointer = pointers[0]
+        manifest_path = root / selected_pointer.manifest_path
+        manifest_raw = manifest_path.read_bytes()
+        manifest = read_json(manifest_path)
+        identity_field = "id" if provider == "plural" else "case_id"
+        manifest[identity_field] = "OTHER_ID"
+        store.registry.validate("manifest", manifest)
+        write_json(manifest_path, manifest)
+        assert_unavailable(client.get(f"/api/cases/{selected_pointer.case_id}/manifest"))
+        manifest_path.write_bytes(manifest_raw)
+        assert client.get(f"/api/cases/{selected_pointer.case_id}/manifest").status_code == 200
+        declaration = adapter.artifacts(read_json(manifest_path))[0]
+        artifact_path = root / declaration.path
+        artifact = read_json(artifact_path)
+        artifact[identity_field] = "OTHER_ID"
+        store.registry.validate("artifact", artifact)
+        write_json(artifact_path, artifact)
+        replacement = artifact_path.read_bytes()
+        manifest = read_json(manifest_path)
+        slot = manifest["artifacts"][0] if provider == "plural" else manifest["artifact"]
+        slot["bytes"] = len(replacement)
+        if provider == "plural":
+            slot["sha256"] = hashlib.sha256(replacement).hexdigest()
+        write_json(manifest_path, manifest)
+        assert_unavailable(client.get("/api/artifacts/" + declaration.path))
+        readiness_path = root / "readiness.json"
+        readiness_raw = readiness_path.read_bytes()
+        readiness = read_json(readiness_path)
+        readiness["unregistered"] = True
+        write_json(readiness_path, readiness)
+        assert_unavailable(client.get("/api/readiness"))
+        readiness_path.write_bytes(readiness_raw)
+        assert client.get("/api/readiness").status_code == 200
+
+
+HISTORICAL_READER_LOCK = {
+    "params-record": {
+        "version": "1.0.0",
+        "schema": "docs/contracts/schemas/params-record.schema.json",
+        "sha256": "9bb67b0438a99919879390e60ed4c4fa5622d954b671b4fe65d0c84fa58c08d7"
+    },
+    "case-index": {
+        "version": "2.0.0",
+        "schema": "docs/contracts/schemas/case-index.schema.json",
+        "sha256": "251a03c8b3443fbca43d836f6c3a317612bc0024cae17bd2eb0115ad8474e1b4"
+    },
+    "case-manifest": {
+        "version": "4.0.0",
+        "schema": "docs/contracts/schemas/case-manifest.schema.json",
+        "sha256": "ee989d8e0168baadeea2ee8b4636217456cd295a8c9934319cccc7de6698d257"
+    },
+    "trace": {
+        "version": "1.0.0",
+        "schema": "docs/contracts/schemas/trace.schema.json",
+        "sha256": "289a6a33872155448b1c8b41d39d26606e828f90f7d7b8447d8614d49b26202d"
+    },
+    "surrogate-model": {
+        "version": "1.0.0",
+        "schema": "docs/contracts/schemas/surrogate-model.schema.json",
+        "sha256": "8c4389be72823246f840283ceb2a2d1ee0527d30b089559a11dc052ed75eb814"
+    },
+    "readiness": {
+        "version": "1.0.0",
+        "schema": "docs/contracts/schemas/readiness.schema.json",
+        "sha256": "de86ae161c0f333c11b95884ef07fd3e7f59b54f74d513cb823a093889f76d5a"
+    }
+}
+
+
+
+def _migration_module(name):
+    """Load the actual ordinary metadata helper; callers never select a path."""
+    import importlib.util
+    path = ROOT / "scripts" / (name + ".py")
+    assert name in {"check_contract_versions", "stamp_provider_readiness"}
+    spec = importlib.util.spec_from_file_location("coverage_" + name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _require_historical_readers(root, candidate_lock, versions):
+    """An independent frozen-history oracle, separate from the offline lock's trust."""
+    for name, expected in HISTORICAL_READER_LOCK.items():
+        assert candidate_lock[name] == expected
+        assert versions.digest(root / expected["schema"]) == expected["sha256"]
+
+
+@pytest.mark.parametrize("fault", ("missing-major", "deleted-api", "stale-lock", "source-and-lock",
+                                  "provider-digest", "provider-self-row", "provider-promotion"))
+def test_adversarial_transport_history_and_readiness_migration(tmp_path, capsys, fault):
+    from copy import deepcopy
+    import hashlib
+
+    versions = _migration_module("check_contract_versions")
+    root = tmp_path / "history-root"
+    contracts = root / "docs/contracts"
+    contracts.mkdir(parents=True)
+    catalog = contracts / "catalog.md"
+    catalog.write_bytes((ROOT / "docs/contracts/catalog.md").read_bytes())
+    rows, text = versions.catalog_rows(root)
+    assert len(rows) == 7
+    source_lock = read_json(ROOT / "docs/contracts/versions.lock.json")
+    for row in rows:
+        relative = row["schema file"]
+        assert relative.startswith("docs/contracts/") and ".." not in Path(relative).parts
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((ROOT / relative).read_bytes())
+    assert versions.findings_for(root, rows, text, source_lock) == []
+    _require_historical_readers(root, source_lock, versions)
+    assert next(row for row in rows if row["id"] == "api")["version"] == "2.0.0"
+    major = [line for line in text.splitlines() if line.startswith("| api | 2.0.0 |") and line.rstrip().endswith("| major |")]
+    assert len(major) == 1
+    if fault == "missing-major":
+        changed_text = text.replace(major[0], "", 1)
+        findings = versions.findings_for(root, rows, changed_text, source_lock)
+        assert any(item.startswith("api: no History entry for its current version") for item in findings)
+    elif fault == "deleted-api":
+        block = text.split("## Contracts", 1)[1].split("## ", 1)[0]
+        api_line = [line for line in block.splitlines() if line.startswith("|") and line.split("|")[1].strip() == "api"]
+        assert len(api_line) == 1
+        catalog.write_text(text.replace(api_line[0], "", 1), encoding="utf-8")
+        changed_rows, changed_text = versions.catalog_rows(root)
+        assert len(changed_rows) == 6 and all(row["id"] != "api" for row in changed_rows)
+        findings = versions.findings_for(root, changed_rows, changed_text, source_lock)
+        assert any(item.startswith("api: in the lock but not a catalog row") for item in findings)
+    elif fault == "stale-lock":
+        candidate = deepcopy(source_lock)
+        candidate["api"]["version"] = "1.0.0"
+        findings = versions.findings_for(root, rows, text, candidate)
+        assert any(item.startswith("api: the catalog says 2.0.0, the lock 1.0.0") for item in findings)
+    elif fault == "source-and-lock":
+        candidate = deepcopy(source_lock)
+        path = root / candidate["case-index"]["schema"]
+        old = read_json(path)
+        changed = deepcopy(old)
+        changed["required"].append("unregistered_history_plant")
+        write_json(path, changed)
+        candidate["case-index"]["sha256"] = versions.digest(path)
+        # Offline lock equality alone explicitly trusts a hand-edited lock. The
+        # independent history pin and actual mechanical diff must still refute it.
+        assert versions.findings_for(root, rows, text, candidate) == []
+        with pytest.raises(AssertionError):
+            _require_historical_readers(root, candidate, versions)
+        assert any("newly required" in item for item in versions.breaking(old, changed))
+    else:
+        stamp = _migration_module("stamp_provider_readiness")
+        source = read_json(ROOT / "docs/contracts/fixtures/data/derived/readiness.json")
+        original = deepcopy(source)
+        stamped = stamp.stamp_document(catalog, source)
+        assert source == original and len(stamped["contracts"]) == 6
+        assert stamped["catalog_sha256"] == hashlib.sha256(catalog.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+        if fault == "provider-self-row":
+            source["contracts"].append({**source["contracts"][0], "id": "readiness"})
+            with pytest.raises(ValueError, match="self-row"):
+                stamp.stamp_document(catalog, source)
+        elif fault == "provider-promotion":
+            next(row for row in source["contracts"] if row["id"] == "api").update(state="available", provenance="real", reason=None)
+            with pytest.raises(ValueError, match="availability"):
+                stamp.stamp_document(catalog, source)
+        else:
+            source_path, output = tmp_path / "provider-source.json", tmp_path / "provider-output.json"
+            write_json(source_path, source)
+            command = ["--source", str(source_path), "--catalog", str(catalog), "--output", str(output)]
+            assert stamp.main(command) == 0 and stamp.main([*command, "--check"]) == 0
+            corrupt = read_json(output)
+            corrupt["catalog_sha256"] = "0" * 64
+            write_json(output, corrupt)
+            corrupted_raw = output.read_bytes()
+            assert stamp.main([*command, "--check"]) == 1
+            assert "provider-readiness: not current" in capsys.readouterr().out
+            assert output.read_bytes() == corrupted_raw and read_json(source_path) == original
+
+
+
+@pytest.mark.parametrize("role", ("index", "manifest", "artifact", "readiness"))
+@pytest.mark.parametrize("extra", (0, 1), ids=("exact-bound", "bound-plus-one"))
+def test_adversarial_all_document_read_boundaries(tmp_path, monkeypatch, role, extra):
+    """Whitespace is only a byte-boundary control, never representative resource evidence."""
+    import hashlib
+    from app.services import content
+    from app.services.contracts import Unavailable
+
+    root, contract = authored_tree(tmp_path)
+    path, url, method, arguments = _coverage_role(root, role)
+    expected_bounds = {"index": 1024**2, "manifest": 64 * 1024, "artifact": 20 * 1024**2, "readiness": 1024**2}
+    limit = getattr(contract.limits, role + "_bytes")
+    assert limit == expected_bounds[role]
+    with explicit_client(root, contract) as client:
+        store = client.app.state.content_store
+        assert client.get(url).status_code == 200
+        expected_value, original = read_json(path), path.read_bytes()
+        digest = hashlib.sha256()
+        remaining = limit - len(original)
+        assert remaining > 0
+        with path.open("wb") as output:
+            output.write(original)
+            digest.update(original)
+            while remaining:
+                chunk = b" " * min(65536, remaining)
+                output.write(chunk)
+                digest.update(chunk)
+                remaining -= len(chunk)
+        assert path.stat().st_size == limit
+        if role == "artifact":
+            manifest_path = root / "manifests/LOT_A.json"
+            manifest = read_json(manifest_path)
+            manifest["artifacts"][0].update(bytes=limit, sha256=digest.hexdigest())
+            write_json(manifest_path, manifest)
+        if extra:
+            with path.open("ab") as output:
+                output.write(b" ")
+        original_open, original_fdopen = content.os.open, content.os.fdopen
+        descriptors, reads, streams = set(), [], []
+
+        def observe_open(target, *args, **kwargs):
+            descriptor = original_open(target, *args, **kwargs)
+            if Path(target) == path:
+                descriptors.add(descriptor)
+            return descriptor
+
+        class ObservedStream:
+            def __init__(self, wrapped):
+                self.wrapped, self.descriptor, self.closes = wrapped, wrapped.fileno(), 0
+                streams.append(self)
+
+            def fileno(self):
+                return self.descriptor
+
+            def read(self, bound):
+                reads.append(bound)
+                return self.wrapped.read(bound)
+
+            def close(self):
+                self.closes += 1
+                try:
+                    self.wrapped.close()
+                finally:
+                    descriptors.discard(self.descriptor)
+
+        def observe_fdopen(descriptor, *args, **kwargs):
+            wrapped = original_fdopen(descriptor, *args, **kwargs)
+            return ObservedStream(wrapped) if descriptor in descriptors else wrapped
+
+        with monkeypatch.context() as ports:
+            ports.setattr(content.os, "open", observe_open)
+            ports.setattr(content.os, "fdopen", observe_fdopen)
+            if extra:
+                with pytest.raises(Unavailable) as failure:
+                    getattr(store, method)(*arguments)
+                assert failure.value.code == "bounds"
+                assert reads == [], "oversized selected file must refuse before payload read"
+            else:
+                document = getattr(store, method)(*arguments)
+                assert len(document.raw) == limit and document.value == expected_value
+                assert reads == [limit + 1]
+        assert len(streams) == 1 and streams[0].closes == 1 and streams[0].wrapped.closed
+        assert descriptors == set()
