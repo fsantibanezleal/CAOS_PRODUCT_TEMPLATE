@@ -73,3 +73,48 @@ The original module uses beforeEach task WeakMap tokens. A failed begin receives
 Controls use real filesystem scopes plus minimal per-group lstat/mkdir/remove fault callbacks, without global filesystem overrides. Their outer sandbox has its own exclusive native/physical ownership checks and is retained on unexpected failure. Cooperative exclusivity and Node link-removal semantics still need actual platform qualification; no check promises atomic immunity to a hostile rename or termination of blocked synchronous IO.
 
 All new controls and the unchanged complete default `npm test` in frontend require a fresh reviewed source/runtime/dependency image, an external physical CAOS_TEMP_ROOT and complete owned captures. Vite configuration imports, its existing commit probe, Node child tests, Vitest bootstrap, original copier subprocesses and cleanup are real cost. Do not replace the default with serial scheduling, increase a timeout, call an intentional dynamic-skip probe a passed platform test or relabel earlier failures. Source authoring and metadata proof leave actual RED/GREEN, full tests, type/build/SDD, independent review, release and installed-consumer adoption HELD.
+
+## Genuine failed-child framework lifecycle
+
+The TCF-002 throw-path supplement is source-authored, not an observed framework
+result. One new parent gate runs the same byte-bound six-case child twice using
+the actual installed Vitest5.0.3 CLI and helper. Healthy runs first with all six
+cases passing. The second run enables only three assigned throws: body before
+fixture issuance, body after issuance, and partial setup in beforeEach. All three
+following actual companions must pass and prove prior token consumption and
+path absence with their own active token. The child never uses manual finally
+to replace the framework afterEach transition.
+
+| requirement | adversarial check | gate |
+|---|---|---|
+| TCF-006 | Require healthy native0/sixpassed then adverse native1/exactthreeassignedfailed andthreecompanionspassed, no pending/todo; actual JSON failure titles/first-line markers/phase witnesses;25ordered witnesses including six ends exactly once and empty close; separate real Reporter completion exactlyonce/module1/unhandled0/expectedreason. Any other failure is infrastructure, never a successful assigned refusal. | `frontend/src/lib/owned-fixture-framework.test.ts::adversarial: genuine Vitest body and beforeEach throws clean once before passing companions` |
+
+Both runs use normal Node environment and default Vitest test/hook limits, with
+no worker/serial override, install, vendor copy or junction. A minimal plain
+child config confines generated source/cache/reports to an exclusively owned
+external directory and aliases vitest only to its real installed API entry.
+It does not replace the parent frontend configuration or full default test.
+
+Per child: stdout/stderr each<=262144bytes, JSON report<=131072bytes, witness
+<=65536bytes and completion<=4096bytes; all reads are bounded before parsing.
+The actual JSON reporter omits unhandledErrors, so a separate byte-bound tiny
+reporter uses the pinned onTestRunEnd(modules,unhandledErrors,reason) API and
+requires zero unhandled errors. stderr must be empty. Natural spawn status, no
+error/signal, all six exact states, marker messages, hooks and source bindings
+are checked together; exit1 alone is insufficient.
+
+Unexpected failures preserve the issued external scope and bounded raw captures.
+Only after every assertion passes does the parent emit a full byte-reversible
+synthetic receipt, sized<=2097152bytes including JSON escaping before writing,
+then clean its verified owned outer child and empty group. Complete enclosing
+capture remains required; no durability or whole-host descendant certificate
+is claimed. The expected failed child stays separate from passed parent/default
+counts. Existing64 Node/178 Vitest assertions and the12 earlier lifecycle
+definitions, including their separately reported intentional skip, remain.
+
+A prospective omitted-afterEach single-fault experiment would start from the
+healthy child and require the actual following companion/witness to fail. It is
+not part of these two default child runs and is not claimed executed or required
+by this gate's measured evidence. Actual framework runs, source review, full
+default tests, type/build/SDD/shared release and installed-consumer adoption stay
+HELD until independently performed.

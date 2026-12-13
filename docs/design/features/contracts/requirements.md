@@ -64,3 +64,19 @@ These test-only lifecycle requirements preserve every original copier assertion,
 | TCF-003 | IF creation, identity verification or cleanup throws, partially removes, or returns with a child still present, THEN THE helper SHALL retain failed/pending state and reject every subsequent begin/end/close without retry, refund or fallback; only narrow child lstat ENOENT after intact root and ancestors SHALL count as absence. | `frontend/src/lib/owned-fixture-group.test.ts::adversarial: removal failures and returned presence remain terminal without retry`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: narrow absence never excuses other stat failures or a missing root` |
 | TCF-004 | WHEN real directory links or junctions exist, THE helper SHALL refuse redirected root/ancestor/child and dangling child links; recursive removal of an owned child SHALL unlink an inner link while preserving its separately owned target. | `frontend/src/lib/owned-fixture-group.test.ts::adversarial: root child ancestor and dangling links never become owned absence`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: an inner directory link is unlinked and its separate target survives` |
 | TCF-005 | WHEN a case ends normally, THE next case SHALL observe its predecessor absent; close SHALL remove only the verified empty owned root with nonrecursive rmdir and refuse unknown leftovers. The full default frontend test command SHALL later pass all original assertions without deadline or scheduling changes. | `frontend/src/lib/owned-fixture-group.test.ts::adversarial: normal nested cleanup observes absence in the next case and closes an empty root`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: unknown leftovers block nonrecursive close and remain terminal`; `frontend/src/lib/copy-data-boundary.test.ts::keeps manifest aliases, variants, refused cases, exact repeats, Unicode and partial absences` |
+
+## Genuine framework throw qualification (TCF-002 supplement)
+
+TCF-002's actual failed-test transition additionally requires the TCF-006 gate below.
+The existing manual-finally and dynamic-skip controls remain unchanged and useful;
+they cannot by themselves establish afterEach following an actual thrown test.
+
+| ID | Requirement | Gate |
+|---|---|---|
+| TCF-006 | WHEN actual Vitest body or beforeEach setup throws before fixture issuance, after issuance or after partial setup, THE separate framework control SHALL first pass six healthy child cases, then observe exactly three assigned failed cases and three passing companions with actual task-token afterEach cleanup once, narrow owned-path absence and empty nonrecursive close; wrong bootstrap, extra errors, incomplete capture or timeout SHALL fail the parent control without retry or fallback cleanup. | `frontend/src/lib/owned-fixture-framework.test.ts::adversarial: genuine Vitest body and beforeEach throws clean once before passing companions` |
+
+The single new parent test has its own60000ms bound for two fixed child processes
+with20000ms limits each and20000ms remaining setup/check/cleanup allowance. Child
+per-test5000ms/hook10000ms defaults and every existing timeout, test body,
+configuration, package and worker setting stay unchanged. These prospective
+bounds do not establish measured startup feasibility or preempt blocked sync IO.
