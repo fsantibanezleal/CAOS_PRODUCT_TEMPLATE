@@ -12,6 +12,14 @@ All notable changes to this template. Versions are X.XX.XXX; VERSION is the sing
 
 ### Changed
 
+- `scripts/ci_local.py` runs the `run:` steps of `.github/workflows/ci.yml` on the developer's machine, read from the
+  workflow itself so the local list cannot drift from CI's. CI runs only after a pull request lands on develop or main
+  (ADR-0074), so a guard that fails there has already turned the trunk red; in the two weeks to 2026-12-14 most red runs
+  across the products were guards (the SDD sections, the manuscripts, the readiness document, the changelog on a
+  release, lint, template residue) that this command finds before the push. It installs into `.venv-ci` (ignored),
+  fills the GitHub expressions for a local run, runs every step under `bash -eo pipefail` and lists every failure.
+  `scripts/hooks/pre-push` runs it before each push once enabled with `git config core.hooksPath scripts/hooks`.
+
 - For products: adopt `gen-contract-types.mjs`, the new `normalize-contract-document.mjs`, its owning Node test and the contract-feature documentation verbatim. `frontend/package.json` is product-owned: add `scripts/normalize-contract-document.test.mjs` to the serial Node part of the existing test command while retaining product-specific tests. Regenerate actual contract types, then run currency, TypeScript/build and full unit controls; do not copy this template's example schemas or generated types into a product.
 
 - `check_version_coherence.py` admits an `## [Unreleased]` entry above the released version between releases, and refuses
