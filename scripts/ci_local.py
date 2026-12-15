@@ -16,6 +16,8 @@ from the workflow itself, so the local list can never drift from the CI list.
   is the current branch, the event is a manual run (so the contract-version check compares with origin/develop). A
   step that uses any other expression is reported as skipped.
 - Every step runs under `bash -eo pipefail`, as in CI. All steps run and every failure is listed at the end.
+- On Windows the steps run in Git for Windows' Bash, found beside `git.exe`, never WSL's `System32/bash.exe`
+  (which PATH can reach first from PowerShell and which cannot read a Windows worktree).
 
 Usage:
   python scripts/ci_local.py                 # every job
@@ -88,6 +90,27 @@ def read_outputs(path: Path) -> dict[str, str]:
     return {k.strip(): v.strip() for k, v in pairs}
 
 
+def find_bash(windows: bool = os.name == "nt") -> str | None:
+    """Git for Windows' Bash on Windows, the bash on PATH elsewhere.
+
+    On Windows, PATH can reach System32's bash.exe first: that is WSL, which runs in a Linux filesystem view and
+    cannot read a Windows worktree's metadata. The Bash that ships with Git for Windows sits beside git.exe.
+    """
+    if not windows:
+        return shutil.which("bash")
+    git = shutil.which("git")
+    if git:
+        top = Path(git).resolve().parent.parent  # <Git>/cmd/git.exe or <Git>/bin/git.exe -> <Git>
+        for candidate in (top / "bin" / "bash.exe", top / "usr" / "bin" / "bash.exe"):
+            if candidate.exists():
+                return str(candidate)
+    found = shutil.which("bash")
+    system32 = Path(os.environ.get("SystemRoot", "C:/Windows")) / "System32"
+    if found and Path(found).resolve().parent != system32.resolve():
+        return found
+    return None
+
+
 def node_modules_fresh() -> bool:
     lock = ROOT / "frontend" / "package-lock.json"
     marker = ROOT / "frontend" / "node_modules" / ".package-lock.json"
@@ -141,9 +164,9 @@ def main() -> int:
             print(f"{job:16} {name}")
         return 0
 
-    bash = shutil.which("bash")
+    bash = find_bash()
     if bash is None:
-        print("ci_local: bash is required (Git Bash on Windows)")
+        print("ci_local: bash is required (on Windows, Git for Windows' Bash; WSL's bash.exe cannot run the steps)")
         return 2
     base_env = dict(os.environ)
     bin_dir = venv_python().parent

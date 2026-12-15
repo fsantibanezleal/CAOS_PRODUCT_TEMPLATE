@@ -2,6 +2,14 @@
 
 All notable changes to this template. Versions are X.XX.XXX; VERSION is the single source; every release is tagged.
 
+## [Unreleased]
+
+### Fixed
+
+- `scripts/ci_local.py` runs the steps in Git for Windows' Bash on Windows, found beside `git.exe`. From PowerShell,
+  PATH can reach WSL's `System32/bash.exe` first, which cannot read a Windows worktree's metadata (found in the Windows
+  validation of #239). The requirement is stated in `CONTRIBUTING.md` and `scripts/README.md`.
+
 ## [0.15.018] - 2026-12-15
 
 
