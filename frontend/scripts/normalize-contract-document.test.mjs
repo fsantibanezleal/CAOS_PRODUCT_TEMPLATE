@@ -257,3 +257,210 @@ test('actual producer and TypeScript compile inline unions, unrelated payloads a
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(readFileSync(path, 'utf8').includes('"$defs":'), false);
 });
+
+// Authored schema fixtures for the explicit source-resource mode; no domain data.
+function sourceResourceFixture() {
+  const literal = { $id: 'literal', $ref: 'https://literal.invalid/data', $dynamicRef: '#data', $defs: { value: 7 } };
+  const root = { $schema: 'https://json-schema.org/draft/2020-12/schema', $id: 'root.schema.json',
+    $defs: { Shared: { type: 'object', properties: { count: { type: 'number' } }, required: ['count'] } },
+    type: 'object', properties: { local: { $ref: '#/$defs/Shared' }, cross: { $ref: 'other.schema.json#word' },
+      literal: { const: literal } }, required: ['local', 'cross', 'literal'] };
+  const other = { $schema: 'https://json-schema.org/draft/2020-12/schema', $id: 'other.schema.json',
+    $anchor: 'word', type: 'string' };
+  const input = document({ Root: { ...structuredClone(root), $id: 'https://transport.invalid/Root' },
+    Other: { ...structuredClone(other), $id: 'https://transport.invalid/Other' } });
+  const options = { sourceResources: [
+    { component: 'Root', sourcePath: 'schemas/root.schema.json', schema: root, aliases: [input.components.schemas.Root.$id] },
+    { component: 'Other', sourcePath: 'schemas/other.schema.json', schema: other, aliases: [input.components.schemas.Other.$id] },
+  ] };
+  return { input, options, literal };
+}
+
+test('source resources: actual raw roots and static anchors preserve targets and literal data', () => {
+  const { input, options, literal } = sourceResourceFixture();
+  const before = JSON.stringify({ input, options });
+  const output = normalizeContractDocument(input, undefined, options);
+  assert.equal(JSON.stringify({ input, options }), before);
+  const root = output.components.schemas.Root;
+  assert.equal(fragmentTarget(output, root.properties.local.$ref).properties.count.type, 'number');
+  assert.equal(fragmentTarget(output, root.properties.cross.$ref).type, 'string');
+  assert.deepEqual(root.properties.literal.const, literal);
+  assert.ok(!Object.hasOwn(root, '$defs') && !Object.hasOwn(root, '$id'));
+  assert.equal(output.components.schemas.Shared.properties.count.type, 'number');
+});
+
+test('source resources: nested identities and encoded property tails use shared URI emission', () => {
+  const { input, options } = sourceResourceFixture();
+  const root = options.sourceResources[0].schema;
+  root.$defs.Child = { $id: 'child.schema.json', $anchor: 'child', type: 'object',
+    properties: { 'x/%~# ñ': { type: 'integer' } } };
+  root.properties.selected = { $ref: 'child.schema.json#/properties/x~1%25~0%23%20%C3%B1' };
+  input.components.schemas.Root = { ...structuredClone(root), $id: input.components.schemas.Root.$id };
+  const output = normalizeContractDocument(input, undefined, options);
+  const ref = output.components.schemas.Root.properties.selected.$ref;
+  assert.match(ref, /\/properties\/x~1%25~0%23%20%C3%B1$/u);
+  assert.equal(fragmentTarget(output, ref).type, 'integer');
+  assert.deepEqual(normalizeContractDocument(output), output);
+});
+
+test('source resources: default scope remains refused and unknown options never select resource mode', () => {
+  const { input } = sourceResourceFixture();
+  assert.throws(() => normalizeContractDocument(input), /nested or inline resource IDs are unsupported/u);
+  assert.throws(() => normalizeContractDocument(input, undefined, { resourceMode: true }), /Contract normalization:.*options/u);
+});
+
+for (const [label, options] of [
+  ['null', null], ['array', []], ['unknown key', { unknown: true }],
+  ['null roots', { sourceResources: null }], ['empty roots', { sourceResources: [] }],
+]) {
+  test('source resources: closed option validation refuses ' + label, () => {
+    const plain = document({ Value: { type: 'string' } });
+    const before = JSON.stringify(plain);
+    assert.throws(() => normalizeContractDocument(plain, undefined, options), /Contract normalization:.*(?:options|sourceResources)/u);
+    assert.equal(JSON.stringify(plain), before);
+  });
+}
+
+for (const [label, mutate] of [
+  ['missing root', (value) => value.sourceResources.pop()],
+  ['extra root', (value) => value.sourceResources.push({ ...value.sourceResources[0], component: 'Extra' })],
+  ['duplicate component', (value) => value.sourceResources.push(structuredClone(value.sourceResources[0]))],
+  ['missing descriptor key', (value) => { delete value.sourceResources[0].sourcePath; }],
+  ['extra descriptor key', (value) => { value.sourceResources[0].unknown = true; }],
+  ['parent path', (value) => { value.sourceResources[0].sourcePath = '../outside.schema.json'; }],
+  ['aliased path', (value) => { value.sourceResources[1].sourcePath = value.sourceResources[0].sourcePath.replace('schemas/root', 'SCHEMAS/ROOT'); }],
+  ['null schema', (value) => { value.sourceResources[0].schema = null; }],
+  ['nonarray aliases', (value) => { value.sourceResources[0].aliases = 'https://transport.invalid/Root'; }],
+  ['empty aliases', (value) => { value.sourceResources[0].aliases = []; }],
+  ['duplicate alias', (value) => { value.sourceResources[1].aliases = value.sourceResources[0].aliases; }],
+]) {
+  test('source resources: closed descriptor inventory refuses ' + label, () => {
+    const { input, options } = sourceResourceFixture();
+    mutate(options);
+    const before = JSON.stringify({ input, options });
+    assert.throws(() => normalizeContractDocument(input, undefined, options), /Contract normalization:.*sourceResources/u);
+    assert.equal(JSON.stringify({ input, options }), before);
+  });
+}
+
+test('source resources: admitted simple raw root determines the type without mutating metadata', () => {
+  const input = document({ Value: { $id: 'https://transport.invalid/Value', type: 'boolean' } });
+  const options = { sourceResources: [{ component: 'Value', sourcePath: 'schemas/value.schema.json',
+    schema: { $id: 'value.schema.json', type: 'number' }, aliases: [input.components.schemas.Value.$id] }] };
+  const before = JSON.stringify({ input, options });
+  const output = normalizeContractDocument(input, undefined, options);
+  assert.equal(output.components.schemas.Value.type, 'number');
+  assert.equal(Object.hasOwn(output.components.schemas.Value, '$id'), false);
+  assert.equal(JSON.stringify({ input, options }), before);
+});
+
+for (const [label, mutate, cause] of [
+  ['unregistered URI', (value) => { value.sourceResources[0].schema.properties.local.$ref = 'https://unregistered.invalid/schema'; }, /unregistered resource reference/u],
+  ['literal target', (value) => { value.sourceResources[0].schema.properties.local.$ref = '#/properties/literal/const'; }, /does not select a registered schema node/u],
+  ['malformed tilde', (value) => { value.sourceResources[0].schema.properties.local.$ref = '#/properties/~2'; }, /malformed JSON Pointer escape/u],
+  ['actual dynamic reference', (value) => { value.sourceResources[0].schema.properties.local = { $dynamicRef: '#node' }; }, /Unsupported type projection: \$dynamicRef/u],
+  ['nested identity collision', (value) => { value.sourceResources[0].schema.$defs = {
+    First: { $id: 'same.schema.json', type: 'number' }, Second: { $id: 'same.schema.json', type: 'string' } }; }, /conflicting resource alias/u],
+  ['static reference to dynamic anchor', (value) => { delete value.sourceResources[1].schema.$anchor;
+    value.sourceResources[1].schema.$dynamicAnchor = 'word'; }, /unsupported dynamic anchor reference/u],
+]) {
+  test('source resources: refuses ' + label + ' for the actual registered-graph cause', () => {
+    const { input, options } = sourceResourceFixture();
+    mutate(options);
+    const before = JSON.stringify({ input, options });
+    assert.throws(() => normalizeContractDocument(input, undefined, options), cause);
+    assert.equal(JSON.stringify({ input, options }), before);
+  });
+}
+
+test('source resources: the same shared cycle detector refuses unproductive resource aliases', () => {
+  const { input, options } = sourceResourceFixture();
+  options.sourceResources[0].schema = { $id: 'root.schema.json', $ref: 'other.schema.json' };
+  options.sourceResources[1].schema = { $id: 'other.schema.json', $ref: 'root.schema.json' };
+  assert.throws(() => normalizeContractDocument(input, undefined, options), /unproductive reference-only alias cycle/u);
+});
+
+test('source resources: root dialect admission does not inherit the default external metadata exception', () => {
+  const input = document({ Value: { $id: 'https://transport.invalid/Value' } });
+  const descriptor = { component: 'Value', sourcePath: 'schemas/value.schema.json',
+    schema: { $schema: 'https://json-schema.org/draft/2019-09/schema', type: 'number' }, aliases: [input.components.schemas.Value.$id] };
+  assert.throws(() => normalizeContractDocument(input, undefined, { sourceResources: [descriptor] }), /unsupported source schema dialect/u);
+});
+
+test('source resources: canonical duplicate transport URI identities refuse closed descriptors', () => {
+  const { input, options } = sourceResourceFixture();
+  options.sourceResources[0].aliases.push(options.sourceResources[0].aliases[0] + '#');
+  assert.throws(() => normalizeContractDocument(input, undefined, options), /sourceResources.*(?:aliased|shared|duplicate)/u);
+});
+
+test('source resources: explicit nested2020 dialect with an empty fragment retains resource support', () => {
+  const { input, options } = sourceResourceFixture();
+  options.sourceResources[0].schema.$defs.Shared.$schema = 'https://json-schema.org/draft/2020-12/schema#';
+  const output = normalizeContractDocument(input, undefined, options);
+  assert.equal(output.components.schemas.Shared.properties.count.type, 'number');
+});
+
+test('source resources: closed options and descriptors refuse nonrecord and symbol keys', () => {
+  const plain = document({ Value: { type: 'string' } });
+  for (const options of [new Date(0), { [Symbol('unknown')]: true }]) {
+    assert.throws(() => normalizeContractDocument(plain, undefined, options), /Contract normalization:.*options/u);
+  }
+  const { input, options } = sourceResourceFixture();
+  options.sourceResources[0][Symbol('unknown')] = true;
+  assert.throws(() => normalizeContractDocument(input, undefined, options), /Contract normalization:.*sourceResources/u);
+});
+
+function differentBaseResourceFixture(collide) {
+  const raw = { type: 'object', properties: { value: { $ref: 'child.schema.json' }, local: { $ref: '#/properties/value' } } };
+  const names = ['A', 'B', 'ChildA', 'ChildB'];
+  const schemas = [raw, structuredClone(raw), { type: 'number' }, { type: 'string' }];
+  const paths = ['a/root.schema.json', 'b/root.schema.json', 'a/child.schema.json', 'b/child.schema.json'];
+  const aliases = [collide ? 'https://codegen.invalid/contracts/b/root.schema.json' : 'https://transport.invalid/A',
+    'https://transport.invalid/B', 'https://transport.invalid/ChildA', 'https://transport.invalid/ChildB'];
+  const input = document(Object.fromEntries(names.map((name, index) => [name, { $id: aliases[index], ...structuredClone(schemas[index]) }])));
+  const options = { sourceResources: names.map((component, index) => ({ component, sourcePath: paths[index],
+    schema: schemas[index], aliases: [aliases[index]] })) };
+  return { input, options };
+}
+
+function scopedOutputType(output, node) {
+  const seen = new Set();
+  while (node.$ref) {
+    assert.match(node.$ref, /^#\/components\/schemas\//u);
+    assert.ok(!seen.has(node.$ref), 'the authored positive must terminate');
+    seen.add(node.$ref);
+    node = fragmentTarget(output, node.$ref);
+  }
+  return node.type;
+}
+
+test('source resources: identical JSON in different bases cannot grant one URI two authorities', () => {
+  const { input, options } = differentBaseResourceFixture(true);
+  const before = JSON.stringify({ input, options });
+  assert.throws(() => normalizeContractDocument(input, undefined, options), /conflicting resource alias/u);
+  assert.equal(JSON.stringify({ input, options }), before);
+});
+
+test('source resources: identical JSON in different bases retains independent targets without a collision', () => {
+  const { input, options } = differentBaseResourceFixture(false);
+  const output = normalizeContractDocument(input, undefined, options);
+  assert.equal(scopedOutputType(output, output.components.schemas.A.properties.value), 'number');
+  assert.equal(scopedOutputType(output, output.components.schemas.A.properties.local), 'number');
+  assert.equal(scopedOutputType(output, output.components.schemas.B.properties.value), 'string');
+  assert.equal(scopedOutputType(output, output.components.schemas.B.properties.local), 'string');
+});
+
+test('source resources: multiple aliases of one owned node remain legitimate', () => {
+  const { input, options } = sourceResourceFixture();
+  options.sourceResources[0].aliases.push('https://aliases.invalid/root');
+  options.sourceResources[0].schema.properties.aliasSelected = { $ref: 'https://aliases.invalid/root#/properties/local' };
+  const output = normalizeContractDocument(input, undefined, options);
+  assert.equal(scopedOutputType(output, output.components.schemas.Root.properties.aliasSelected), 'object');
+});
+
+test('source resources: identical anchor JSON at different owned paths refuses ambiguous authority', () => {
+  const { input, options } = sourceResourceFixture();
+  options.sourceResources[0].schema.$defs.First = { $anchor: 'duplicate', type: 'number' };
+  options.sourceResources[0].schema.$defs.Second = { $anchor: 'duplicate', type: 'number' };
+  assert.throws(() => normalizeContractDocument(input, undefined, options), /conflicting anchor alias/u);
+});

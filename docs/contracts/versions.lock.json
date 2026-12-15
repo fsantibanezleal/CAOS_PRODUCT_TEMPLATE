@@ -30,8 +30,8 @@
     "sha256": "de86ae161c0f333c11b95884ef07fd3e7f59b54f74d513cb823a093889f76d5a"
   },
   "api": {
-    "version": "1.0.0",
+    "version": "2.0.0",
     "schema": "docs/contracts/api.openapi.json",
-    "sha256": "46a68a0faf5256d3e39e51316f645ce1593c6f2da77c76b2188d05cdb21b14e5"
+    "sha256": "0f91ca3a0bf72fc247d680b2a9240e7f194d609454532bd7708bb9a259da1bad"
   }
 }

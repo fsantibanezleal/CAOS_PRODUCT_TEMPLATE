@@ -1,31 +1,49 @@
-"""Catalog row api 1.0.0: the dormant FastAPI app serves every committed document as docs/contracts/api.openapi.json
+"""Catalog row api 2.0.0: the dormant FastAPI app serves every committed document as docs/contracts/api.openapi.json
 declares, answers 503 with the declared state when a document is absent, 404 for an unknown case or artifact, and never
 leaves the derived root. DATA_DIR selects the tree (the swap test runs the same assertions on the provider fixture tree
 and on the bake)."""
 from __future__ import annotations
 
 import sys
+from contextlib import ExitStack
+from contextvars import ContextVar
+from pathlib import Path
 
 import pytest
 from contract_schemas import DERIVED_ROOTS, OPENAPI, ROOT, load_json, response_errors
-
-pytest.importorskip("fastapi")
-pytest.importorskip("httpx")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
 sys.path.insert(0, str(ROOT))
 
-UNAVAILABLE_INDEX = {"en": "The pipeline has not baked this build.", "es": "El pipeline no ha generado esta versión."}
-UNAVAILABLE_READINESS = {"en": "The readiness document is not in this build.",
+HISTORICAL_V1_UNAVAILABLE_INDEX = {"en": "The pipeline has not baked this build.", "es": "El pipeline no ha generado esta versión."}
+HISTORICAL_V1_UNAVAILABLE_READINESS = {"en": "The readiness document is not in this build.",
                          "es": "El documento de disponibilidad no está en esta versión."}
+
+
+MISSING_REASON = {"en": "The requested document is absent from this build.",
+                  "es": "El documento solicitado no existe en esta versión."}
+INVALID_REASON = {"en": "The document does not satisfy its data contract.",
+                  "es": "El documento no cumple su contrato de datos."}
+_CLIENT_OWNER = ContextVar("legacy_api_client_owner")
+
+
+@pytest.fixture(autouse=True)
+def close_every_client():
+    """Every actual client is entered and drained by its test's exact owner."""
+    with ExitStack() as owner:
+        token = _CLIENT_OWNER.set(owner)
+        try:
+            yield
+        finally:
+            _CLIENT_OWNER.reset(token)
 
 
 def client(monkeypatch: pytest.MonkeyPatch, data_dir) -> TestClient:
     monkeypatch.setenv("DATA_DIR", str(data_dir))
     from app.main import create_app
 
-    return TestClient(create_app())
+    return _CLIENT_OWNER.get().enter_context(TestClient(create_app(), raise_server_exceptions=False))
 
 
 def get_checked(c: TestClient, path: str, template: str, expect: int):
@@ -42,7 +60,10 @@ def route_sets(app, document: dict) -> tuple[set, set]:
     schema lists every route the app serves (included routers are wrapped in fastapi 0.143); it is cached, so a route
     mounted after the first call needs the cache dropped."""
     app.openapi_schema = None
-    served = {(p, m.upper()) for p, ops in app.openapi()["paths"].items() for m in ops}
+    from fastapi.routing import iter_route_contexts
+    generated = {(p, m.upper()) for p, ops in app.openapi()["paths"].items() for m in ops}
+    served = {(row.path_format, method) for row in iter_route_contexts(app.routes) for method in row.methods or ()}
+    assert served == generated, "actual mounted routes must match actual generated metadata"
     declared = {(p, m.upper()) for p, ops in document["paths"].items() for m in ops}
     return served, declared
 
@@ -90,7 +111,14 @@ def assert_serves_everything(c: TestClient) -> int:
             n_artifacts += 1
     ready = get_checked(c, "/api/readiness", "/api/readiness", 200)
     api = next(e for e in ready["contracts"] if e["id"] == "api")
-    assert (api["state"], api["provenance"], api["reason"]) == ("available", "real", None)
+    assert (api["state"], api["provenance"]) == ("missing", None)
+    assert len(ready["contracts"]) == 6 and all(row["id"] != "readiness" for row in ready["contracts"])
+    raw = (c.app.state.content_store.root / "readiness.json").read_bytes()
+    assert ready == load_json(c.app.state.content_store.root / "readiness.json")
+    plain = c.get("/api/readiness", headers={"Accept-Encoding": "identity"})
+    compressed = c.get("/api/readiness", headers={"Accept-Encoding": "gzip"})
+    assert plain.content == compressed.content == raw
+    assert (c.app.state.content_store.root / "readiness.json").read_bytes() == raw
     return n_artifacts
 
 
@@ -100,17 +128,20 @@ def test_responses_match_the_openapi_document(monkeypatch):
 
 def test_swap_fixture_tree_and_bake(monkeypatch):
     for which in ("fixture", "bake"):
-        assert assert_serves_everything(client(monkeypatch, DERIVED_ROOTS[which])) >= 1, which
+        count = assert_serves_everything(client(monkeypatch, DERIVED_ROOTS[which]))
+        assert count >= 1, which
+        assert count == (1 if which == "fixture" else 5), which
 
 
 def test_adversarial_503_when_documents_are_absent(monkeypatch, tmp_path):
     c = client(monkeypatch, tmp_path)
-    for path, template, reason in (("/api/cases", "/api/cases", UNAVAILABLE_INDEX),
-                                   ("/api/cases/EX01_subcritical/manifest", "/api/cases/{case_id}/manifest",
-                                    UNAVAILABLE_INDEX),
-                                   ("/api/readiness", "/api/readiness", UNAVAILABLE_READINESS)):
+    for path, template, reason in (("/api/cases", "/api/cases", MISSING_REASON),
+                                   ("/api/cases/EX01_subcritical/manifest", "/api/cases/{case_id}/manifest", MISSING_REASON),
+                                   ("/api/artifacts/EX01_subcritical/trace.json", "/api/artifacts/{rel_path}", MISSING_REASON),
+                                   ("/api/readiness", "/api/readiness", MISSING_REASON)):
         body = get_checked(c, path, template, 503)
         assert body == {"detail": {"state": "missing", "reason": reason}}, path
+        assert str(tmp_path) not in str(body) and "cases" not in body
     assert "cases" not in c.get("/api/cases").json()  # never the old empty-index body
 
 
@@ -134,6 +165,19 @@ def test_get_only(monkeypatch):
     c = client(monkeypatch, DERIVED_ROOTS["bake"])
     for method in ("post", "put", "patch", "delete"):
         assert getattr(c, method)("/api/cases").status_code == 405, method
+    index = get_checked(c, "/api/cases", "/api/cases", 200)
+    entry = index["cases"][0]
+    manifest = load_json(DERIVED_ROOTS["bake"] / entry["manifest_path"])
+    for template in load_json(OPENAPI)["paths"]:
+        url = template.replace("{case_id}", entry["case_id"]).replace("{rel_path}", manifest["artifact"]["path"])
+        for method in ("POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE"):
+            response = c.request(method, url)
+            assert response.status_code == 405 and response.headers["allow"] == "GET"
+            if method == "HEAD":
+                assert response.content == b""
+            else:
+                assert response.json() == {"detail": "Method Not Allowed"}
+                assert response_errors(template, "get", 405, response.json()) == []
 
 
 def test_adversarial_only_indexed_documents_are_served(monkeypatch):
@@ -150,7 +194,9 @@ def test_adversarial_only_indexed_documents_are_served(monkeypatch):
 def test_every_document_under_the_root_is_served_as_declared_or_404(monkeypatch):
     """No path under data/derived answers 200 with a body that fails the OpenAPI response schema."""
     c = client(monkeypatch, DERIVED_ROOTS["bake"])
-    for p in sorted(DERIVED_ROOTS["bake"].rglob("*.json")):
+    documents = sorted(DERIVED_ROOTS["bake"].rglob("*.json"))
+    assert documents, "the required bake traversal must be nonempty"
+    for p in documents:
         rel = p.relative_to(DERIVED_ROOTS["bake"]).as_posix()
         r = c.get(f"/api/artifacts/{rel}")
         assert r.status_code in (200, 404), rel
@@ -167,19 +213,44 @@ def corrupt_copy(tmp_path, rel: str):
 
     root = tmp_path / "derived"
     shutil.copytree(DERIVED_ROOTS["bake"], root)
+    from app.config import Settings
+    from app.main import create_app
+    if rel == "manifests/index.json":
+        url = "/api/cases"
+    elif rel == "readiness.json":
+        url = "/api/readiness"
+    elif rel.startswith("manifests/"):
+        url = "/api/cases/" + Path(rel).stem + "/manifest"
+    else:
+        url = "/api/artifacts/" + rel
+    with TestClient(create_app(settings=Settings(data_dir=str(root)))) as healthy:
+        assert healthy.get(url).status_code == 200
     (root / rel).write_text("{not json", encoding="utf-8")
+    if not rel.startswith("manifests/") and rel != "readiness.json":
+        # Preserve malformed-JSON intent while satisfying the current raw-size admission.
+        import json
+        index = load_json(root / "manifests/index.json")
+        matched = 0
+        for entry in index["cases"]:
+            path = root / entry["manifest_path"]
+            manifest = load_json(path)
+            if manifest["artifact"]["path"] == rel:
+                manifest["artifact"]["bytes"] = (root / rel).stat().st_size
+                path.write_text(json.dumps(manifest), encoding="utf-8")
+                matched += 1
+        assert matched == 1
     return root
 
 
-def unreadable(rel: str) -> dict:
-    return {"detail": {"state": "missing", "reason": {"en": f"The document {rel} is unreadable.",
-                                                      "es": f"El documento {rel} no se puede leer."}}}
+def unreadable(_rel: str) -> dict:
+    """Current fixed safe JSON-contract failure; filenames stay private."""
+    return {"detail": {"state": "missing", "reason": INVALID_REASON}}
 
 
 def test_adversarial_an_unreadable_index_is_a_503(monkeypatch, tmp_path):
     c = client(monkeypatch, corrupt_copy(tmp_path, "manifests/index.json"))
     for path, template in (("/api/cases", "/api/cases"), ("/api/cases/EX01_subcritical/manifest", "/api/cases/{case_id}/manifest"),
-                           ("/api/artifacts/EX01_subcritical/trace.json", "/api/cases")):  # see the note below
+                           ("/api/artifacts/EX01_subcritical/trace.json", "/api/artifacts/{rel_path}")):
         assert get_checked(c, path, template, 503) == unreadable("manifests/index.json"), path
 
 
@@ -192,9 +263,8 @@ def test_an_unreadable_manifest_is_a_503(monkeypatch, tmp_path):
 
 def test_an_unreadable_artifact_is_a_503(monkeypatch, tmp_path):
     c = client(monkeypatch, corrupt_copy(tmp_path, "EX01_subcritical/trace.json"))
-    # api.openapi.json declares no 503 for /api/artifacts/{rel_path} (a docs gap reported to the main session): the
-    # body is held to the Unavailable response every other route declares
-    body = get_checked(c, "/api/artifacts/EX01_subcritical/trace.json", "/api/cases", 503)
+    # The artifact operation has its own declared503 response.
+    body = get_checked(c, "/api/artifacts/EX01_subcritical/trace.json", "/api/artifacts/{rel_path}", 503)
     assert body == unreadable("EX01_subcritical/trace.json")
 
 
