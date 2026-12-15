@@ -1,11 +1,11 @@
-# Story drawing width in the horizontal composition
+# Story container composition and measured drawing width
 
-The Template Story drawing is a horizontal flex parent of a filling PlotCard. The child must shrink to the available inline size while the shared phone vertical PlotCard rule remains unchanged.
+## Prospective design (2026-12-15, Template245)
 
-| ID | Requirement | Acceptance |
-|---|---|---|
-| STW001 | Filling PlotCard and Stage stay inside the Story drawing card at390and768CSSpx; responsive SVG branch uses actual bounded width. | Installed real-browser four-story/ENES/lightdark geometry and G10 checks. |
-| STW002 | Every SVG label and pointer control stays visible/reachable without hidden text, smaller fonts or gate changes. | Installed drawingText,scrolls,reach and representative wide-font contexts. |
-| STW003 | Shared SHW075vertical phone behavior, method/routing/fixtures and existing206testassertions remain byte-identical. | Exact source/runtime delta and full consumer gate. |
+The single-child template-story-card is a Template-owned flex container. Its previous row axis combined with the shared phone PlotCard flex:none constraint let intrinsic inline width survive. A local .caos-plot selector repaired geometry but violates the reserved-class contract; the actual develop web-baseline failure rejects that implementation.
 
-Implementation: use a Template-specific direct filling PlotCard selector with flex:1 1 0 and min-width:0. Add ancestor min-width only where actual rendered measurements require it. The shared shell styles are unchanged. Source-only checks and focused geometry do not replace the complete original five-size/ENES/theme/Focus/Story/wide-font acceptance.
+The selected design changes only this container to flex-direction:column and min-width:0. The shared PlotCard is naturally stretched across the cross axis instead of relying on horizontal flex shrink. The existing direct-child rule, Shell SHW075 vertical flex:none constraint, all labels/fonts/controls, responsive SVG width branches and numerical data remain unchanged. The reserved selector is removed, with no new Shell API, alias selector or private-part styling. Existing overflow declarations do not constitute acceptance; actual plot/Stage/SVG rectangles, label geometry and control reach must fit.
+
+## Acceptance
+
+Run the complete web baseline, unchanged SDD and relevant cheap guards; normal build includes codegen currency, types, Vite and materialized routes using the actual published source commit. The existing installed-browser probe measures all34 EN/ES/theme/390/768/wide-font contexts and470 pointer reach checks with installed G10/G5 logic. Root owns the complete1226-state five-size Focus/Story/wide-font gate before release acceptance. Previous820-failure and1226-pass scopes remain exact; a focused pass does not supersede the full gate. Source pin0.26.4 and local packed0.26.5 unpublished runtime are reported separately.
