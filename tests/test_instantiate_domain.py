@@ -101,3 +101,14 @@ def test_adversarial_readme_helper_cannot_invent_a_delivery_url(identity, domain
                               visibility="public", tagline_en="English.", tagline_es="Spanish.")
     with pytest.raises(ValueError, match="domain"):
         inst.readme(args)
+
+
+def test_adversarial_pages_domain_is_created_without_inherited_cname(identity, monkeypatch):
+    inst, root = identity
+    (root / "frontend/public/CNAME").unlink()
+    domain = "actual-product.example.org"
+    monkeypatch.setattr(sys, "argv", argv("pages", domain))
+    assert inst.main() == 0
+    assert (root / "frontend/public/CNAME").read_bytes() == (domain + "\n").encode()
+    assert not (root / ".template-source").exists()
+    assert "https://" + domain in (root / "README.md").read_text(encoding="utf-8")

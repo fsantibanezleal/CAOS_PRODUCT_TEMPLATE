@@ -2,18 +2,14 @@
 
 All notable changes to this template. Versions are X.XX.XXX; VERSION is the single source; every release is tagged.
 
-## [Unreleased]
+## [0.15.018] - 2026-12-15
+
 
 ### Fixed
 
 - `scripts/ci_local.py` runs the steps in Git for Windows' Bash on Windows, found beside `git.exe`. From PowerShell,
   PATH can reach WSL's `System32/bash.exe` first, which cannot read a Windows worktree's metadata (found in the Windows
   validation of #239). The requirement is stated in `CONTRIBUTING.md` and `scripts/README.md`.
-
-## [0.15.018] - 2026-12-15
-
-
-### Fixed
 
 - Reuse up to 128 Python syntax trees per SDD-check invocation, keyed by current source content and preserving mutation, skip and parse-error verdicts. The measured guard falls from 12.277 to 3.253 seconds without removing any plant or raising the CI timeout (issue251).
 
@@ -22,6 +18,9 @@ All notable changes to this template. Versions are X.XX.XXX; VERSION is the sing
 - Preserve exact ordinary root requirement-manifest inputs in notebook check copies, with complete name/redirect/file admission before writes and explicit refusal of destination hard links (issue219, NB-095). Source-bound lessons retain their provenance; in-place, absence, fresh-kernel, output-freshness and temporary-root behavior remain unchanged.
 
 ### Changed
+
+- Deliver the Template source dependency as an artifact by default: no inherited website CNAME, an exact-repository explicit website opt-in and strict domains for every instantiated product. All code checks and tests remain active; no new Template website is delivered (issue255).
+
 
 - `scripts/ci_local.py` runs the `run:` steps of `.github/workflows/ci.yml` on the developer's machine, read from the
   workflow itself so the local list cannot drift from CI's. CI runs only after a pull request lands on develop or main
