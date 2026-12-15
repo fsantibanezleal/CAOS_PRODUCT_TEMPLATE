@@ -44,7 +44,8 @@ Dependencies are installed into an isolated environment (a project-local virtual
 `node_modules` for Node), never globally.
 
 CI runs after a change lands on `develop` or `main`, so run its checks before you push: `python scripts/ci_local.py`
-(or enable the hook once with `git config core.hooksPath scripts/hooks`).
+(or enable the hook once with `git config core.hooksPath scripts/hooks`). On Windows it needs Git for Windows,
+whose Bash it finds beside `git.exe`; WSL's `bash.exe` cannot run the steps on a Windows checkout.
 
 ## License of contributions
 

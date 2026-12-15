@@ -20,7 +20,7 @@ standard library only).
 
 | Script | What it does |
 |---|---|
-| `ci_local.py` | runs the `run:` steps of `.github/workflows/ci.yml` locally, read from the workflow, in a private `.venv-ci`; `--job <name>` runs one job, `--fast` reuses a current `frontend/node_modules`, `--list` prints the steps |
+| `ci_local.py` | runs the `run:` steps of `.github/workflows/ci.yml` locally, read from the workflow, in a private `.venv-ci`; `--job <name>` runs one job, `--fast` reuses a current `frontend/node_modules`, `--list` prints the steps; on Windows it runs the steps in Git for Windows' Bash, never WSL's `bash.exe` |
 | `hooks/pre-push` | opt-in hook that runs `ci_local.py --fast` before each push: `git config core.hooksPath scripts/hooks` |
 
 ## Guards
