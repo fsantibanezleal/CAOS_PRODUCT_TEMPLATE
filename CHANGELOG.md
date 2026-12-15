@@ -15,6 +15,8 @@ All notable changes to this template. Versions are X.XX.XXX; VERSION is the sing
 
 ### Fixed
 
+- Reuse up to 128 Python syntax trees per SDD-check invocation, keyed by current source content and preserving mutation, skip and parse-error verdicts. The measured guard falls from 12.277 to 3.253 seconds without removing any plant or raising the CI timeout (issue251).
+
 - Normalize supported inline and nested contract definitions before actual type generation, preserving legacy external names/sharing and refusing unsupported scope, dangling pointers or collisions before target writes (issue221, CT-043--046). Source JSON remains canonical; real producer/compiler controls cover recursive types and escaped references. Emitted URI fragments encode literal percent and UTF-8 after JSON Pointer escaping, preserving exact targets and normalization roundtrip for root names and property tails.
 
 - Preserve exact ordinary root requirement-manifest inputs in notebook check copies, with complete name/redirect/file admission before writes and explicit refusal of destination hard links (issue219, NB-095). Source-bound lessons retain their provenance; in-place, absence, fresh-kernel, output-freshness and temporary-root behavior remain unchanged.

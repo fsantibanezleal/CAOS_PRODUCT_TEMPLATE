@@ -87,6 +87,7 @@ import ast
 import json
 import re
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[1]
@@ -921,10 +922,16 @@ def _module_skipped(tree: ast.Module) -> bool:
     return False
 
 
+@lru_cache(maxsize=128)
+def _python_tree(path: Path, source: str) -> ast.Module:
+    """Reuse syntax only: callers reread full contents, and parse exceptions are never cached."""
+    return ast.parse(source)
+
+
 def py_test_state(path: Path, name: str) -> str:
     """'ok', 'skipped', 'absent' or 'unparsable' for a test of a Python file (parsed, so a def in a string or a comment is no test)."""
     try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = _python_tree(path.resolve(), path.read_text(encoding="utf-8"))
     except (SyntaxError, ValueError):
         return "unparsable"
     target = name.split("[")[0]
@@ -994,7 +1001,7 @@ def py_skip_condition(path: Path, name: str) -> str | None:
     package the repository does not pin, in the test or at module level. An importorskip of a pinned package is a
     precondition of the documented setup, not a missing tool."""
     try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = _python_tree(path.resolve(), path.read_text(encoding="utf-8"))
     except (SyntaxError, ValueError):
         return None
     pinned = pinned_packages()
@@ -1241,6 +1248,7 @@ def requirement_rows(text: str) -> tuple[list[dict[str, str]], list[str]]:
 
 
 def main() -> int:
+    _python_tree.cache_clear()
     findings = sdd_findings()
     live = planned = 0
     skipped: list[str] = []
