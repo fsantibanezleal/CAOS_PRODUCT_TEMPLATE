@@ -16,8 +16,9 @@ it does not judge content.
 
 ## The deploy
 
-`.github/workflows/ci.yml` builds the site once with the right Pages base path (`/` with a custom domain,
-`/<repository>/` without), validates that build, and uploads the resulting artifact only on `main`. After the checks
+`.github/workflows/ci.yml` builds the site once at the required own-domain root path `/`, validates that build, and
+uploads the resulting artifact only on `main`. A Pages target without a valid `frontend/public/CNAME` fails before
+deployment. After the checks
 and release guards pass, it calls `.github/workflows/deploy-pages.yml` in the same workflow run to deploy that exact
 artifact. The called workflow then runs `scripts/check_live.py` against the live site: `build.json` names the pushed
 commit, every route answers with the app with and without its trailing slash, a missing file answers 404, and the

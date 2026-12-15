@@ -10,11 +10,32 @@ Stdlib only. Usage: python scripts/check_deploy_place.py
 """
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PLACES = {"pages", "vps", "vps-static+vps-service"}
+DOMAIN = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
+
+
+def pages_cname_error(root: Path) -> str | None:
+    path = root / "frontend" / "public" / "CNAME"
+    if not path.is_file():
+        return "the target is pages and frontend/public/CNAME is missing (a product-owned DNS hostname is required)"
+    raw = path.read_text(encoding="utf-8")
+    lines = raw.splitlines()
+    if len(lines) != 1 or not lines[0] or lines[0] != lines[0].strip():
+        return "frontend/public/CNAME must contain exactly one canonical hostname"
+    hostname = lines[0]
+    if (
+        len(hostname) > 253
+        or not DOMAIN.fullmatch(hostname)
+        or hostname == "github.io"
+        or hostname.endswith(".github.io")
+    ):
+        return "frontend/public/CNAME must name a custom DNS hostname, not a GitHub Pages URL"
+    return None
 
 
 def declared_target(text: str) -> tuple[str | None, str | None]:
@@ -44,7 +65,12 @@ def main() -> int:
     if target not in PLACES:
         print(f"deploy place: unsupported target {target!r}; expected pages, vps, or vps-static+vps-service")
         return 1
-    if (ROOT / ".template-source").exists():
+    template = (ROOT / ".template-source").exists()
+    if template and target == "pages":
+        error = pages_cname_error(ROOT)
+        if error:
+            print(f"deploy place: {error}")
+            return 1
         print(f"deploy place: OK, {target} (template: both on-ramps kept until instantiation)")
         return 0
 
@@ -56,11 +82,16 @@ def main() -> int:
     )
     errors = []
     if target == "pages":
+        cname_error = pages_cname_error(ROOT)
+        if cname_error:
+            errors.append(cname_error)
         if not pages_workflow:
             errors.append("the target is pages and .github/workflows/deploy-pages.yml is missing")
         if service_files or site_files:
             errors.append(f"the target is pages and VPS files remain: {', '.join(service_files + site_files)}")
     else:
+        if (ROOT / "frontend" / "public" / "CNAME").exists():
+            errors.append("the target is VPS and frontend/public/CNAME remains (two delivery identities)")
         if pages_workflow:
             errors.append("the target is VPS and the Pages workflow remains (two deploy places)")
         if not service_files:
