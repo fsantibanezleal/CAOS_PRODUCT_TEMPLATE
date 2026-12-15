@@ -92,8 +92,10 @@ jobs:
       - name: Set the Pages base path for the release build
         if: github.ref == 'refs/heads/main'
         run: |
-          if [ -f frontend/public/CNAME ]; then echo "VITE_BASE=/" >> "$GITHUB_ENV"
-          else echo "VITE_BASE=/${GITHUB_REPOSITORY#*/}/" >> "$GITHUB_ENV"; fi
+          if [ ! -s frontend/public/CNAME ]; then
+            echo "::error::Pages releases require the product's own-domain CNAME"; exit 1
+          fi
+          echo "VITE_BASE=/" >> "$GITHUB_ENV"
       - name: Build (copy the declared artifacts, type-check, bundle, materialise the routes)
         env:
           CAOS_TEMP_ROOT: ${{ github.workspace }}/../_caos_data/_Temp/template-unit
