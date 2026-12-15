@@ -2,7 +2,8 @@
 
 All notable changes to this template. Versions are X.XX.XXX; VERSION is the single source; every release is tagged.
 
-## [Unreleased]
+## [0.15.018] - 2026-12-15
+
 
 ### Fixed
 
@@ -18,7 +19,6 @@ All notable changes to this template. Versions are X.XX.XXX; VERSION is the sing
   it on main (`GITHUB_REF`) or with `--release`. VERSION and the baked documents now move only with the release bake: a
   version bumped early marked every baked document stale and turned develop red until the release.
 
-## [0.15.018] - 2026-12-06
 
 ### Fixed
 
@@ -35,7 +35,8 @@ All notable changes to this template. Versions are X.XX.XXX; VERSION is the sing
 - Adopt the notebook-depth and content guards with their regressions. Products with additional authoritative catalogs declare `contract_catalogs` including the default catalog and provide one canonical contract inventory per additional catalog; all IDs must have bilingual teaching coverage. Existing single-catalog consumers remain strict.
 - Adopt both shared copier scripts, the new verbatim copy-boundary frontend test and portable executive guard tests together. Template-only example tests stay in the template. Run actual consumer artifact, partial/refusal/variant, copied-byte, executive and browser gates. A product hook cannot substitute for the pre-copy boundary.
 - Adopt the manifest/lock, strict codegen adapter/tests, bootstrap/runtime support documentation and actual SDD versions together. Run a clean install, contract generation/currency controls, unit/build checks and the complete installed-shell browser gate on each consumer.
-- Continue pinning shared shell0.26.4 exactly. No shell capability or product scientific method changes in this patch.
+- Pin the published shared shell0.26.5 exactly and retain the matched manifest/lock. Run the complete installed-package consumer gate after adoption; a packed candidate pass alone does not complete release acceptance.
+- Story plots stretch through the product-owned column container without reserved shared selectors; the full packed candidate passed1,226states/zero failures/257captures. Full published-package acceptance is required before this version is tagged. Fixture cleanup and validation-manifest corrections preserve all assertions and original deadlines.
 
 ## [0.15.017] - 2026-11-30
 
