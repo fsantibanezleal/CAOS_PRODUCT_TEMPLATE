@@ -53,3 +53,112 @@ the template's own planted-defect tests, which `scripts/instantiate.py` removes 
 | CT-040 | an index naming `path`, an index listing a refused case (null path, and `status` refused with a path), an available case with no manifest file and an entry with neither key are planted against `declaredFiles`: the first reads, the second declares nothing, the third is missing, the fourth is a problem; `manifest_path` indexes keep their earlier cases | `frontend/src/lib/declared.test.ts::adversarial: declares nothing for a refused case, and does not report it missing` (and `reads an index that names its manifest path`, `adversarial: still reports an available case with no manifest file as missing, and an entry with no path as a problem`) |
 | CT-041 | a throwaway repository with the two base scripts and a baked tree runs `copy-data.mjs` with no module (the 0.15.004 summary, byte for byte), with a hook that copies a file (in the overlay, counted in the summary), that reports an absent path (WARN, exit 0), a problem or a throw (exit 1 with the message), a wrong shape, a path outside the overlay (`../`, `a/../../`, absolute, absent list) or a copied file that is not there (exit 1), and with a missing declared file (exit 1, the hook never ran); a stale overlay file is removed with and without a hook; the hook receives exactly `derived`, `out`, `repo` and `readiness` (null for an unreadable document) | `frontend/src/lib/copy-data.test.ts::adversarial: refuses a copied or absent path that leaves the overlay, or a copied file that is not there` (and every other case of the file; run by `tests/adversarial/test_adoption_defects_0_15_005.py::test_the_base_copy_data_test_covers_the_product_hook`) |
 | CT-042 | `.product.test.ts` and `own.test.ts` importing the product module `copy-data.product.mjs` are not counted; unmarked tests importing `frontend/scripts/copy-data.mjs`, `frontend/scripts/declared.mjs` and a gate script imported from the `src` folder itself are counted; a test importing both a product and a base script is counted; the template's own `copy-data.test.ts` carries the mark | `tests/adversarial/test_adoption_defects_0_15_005.py::test_a_test_of_a_product_script_without_the_mark_is_not_a_base_test` (and `test_adversarial_a_test_of_a_base_script_without_the_mark_is_still_a_base_test`, `test_adversarial_a_test_importing_a_base_and_a_product_script_is_still_a_base_test`, `test_the_template_ships_the_base_copy_data_test_with_the_mark`) |
+
+## Owned per-case copier fixtures: reviewed contract before implementation
+
+The earlier module accumulated every rN tree until one recursive afterAll removal. Real normal and separately serial frontend test runs passed their original64 Node and178 Vitest cases but failed the unchanged10-second afterAll deadline. Those results remain FAILED; they do not establish a filesystem cause or a measured speedup for this repair.
+
+The selected test-only API is createOwnedFixtureGroup(parent,prefix,faults?), returning readonly root, beginCase(), registerCase(opaqueToken,basename), endCase(opaqueToken), close() and a readonly diagnostic snapshot. Tokens are private-branded and group-issued by identity; there is no deletion-by-arbitrary-path API. States are OPEN/FAILED/CLOSED for the group, ACTIVE/CLEANING/CLOSED/FAILED for a case and RESERVED/OWNED/CLEANING/CLOSED/FAILED for each slot. The reserved record precedes exclusive mkdir. A mkdir EEXIST or failure before child identity capture never confers removal authority. Each removal is one attempt; post-return narrow lstat ENOENT is checked before ownership is forgotten. Root/ancestor checks precede even a missing-child decision.
+
+The original module uses beforeEach task WeakMap tokens. A failed begin receives no task token, and its afterEach cannot act on another active test. After successful end its association is consumed; failed end retains its association and helper pending evidence. Original synchronous test bodies and parameterization remain unchanged. No deadline, config, package, copier or product hook changes are part of this unit.
+
+| requirement | adversarial check | gate |
+|---|---|---|
+| TCF-001 | Begin with a real positive; ordinary root/child/ancestor replacement, traversal/absolute/volume/sibling names, duplicate/unissued/wrong-group tokens and real EEXIST markers must survive refusal before any recursive removal. Capture failure after mkdir is unqualified ownership. | `frontend/src/lib/owned-fixture-group.test.ts::adversarial: tokens reject invalid names concurrency aliases and stale use before filesystem work`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: a different group token cannot end the active case or perform filesystem work`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: exclusive creation refuses EEXIST and preserves the unissued sentinel`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: failed identity capture after mkdir preserves the unowned path`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: a throw after mkdir preserves the unowned path`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: ordinary root replacement refuses removal and preserves both identities`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: ordinary child replacement refuses removal and preserves both identities`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: ordinary ancestor replacement refuses removal and preserves both identities`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: a root link refuses removal and preserves its separate target`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: a child link refuses removal and preserves its separate target`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: an ancestor link refuses removal and preserves its separate target`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: a dangling child link is not owned absence` |
+| TCF-002 | Real nested normal cleanup and next-case absence precede adversaries. Assigned setup throws before fixture issuance, after issuance and after partial nested setup preserve the precise thrown error while ending the issued case. An actual Vitest dynamic skip has a following independent case that proves its afterEach cleanup. A failed concurrent begin has no token and must not delete the active case. | `frontend/src/lib/owned-fixture-group.test.ts::adversarial: normal nested cleanup observes absence in the next case and closes an empty root`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: tokens reject invalid names concurrency aliases and stale use before filesystem work`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: a different group token cannot end the active case or perform filesystem work`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: setup throw before fixture issuance preserves its assigned failure and cleans the case`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: setup throw after issuance preserves its assigned failure and cleans the case`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: setup throw after partial nested setup preserves its assigned failure and cleans the case`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: the case after a dynamic skip observes its issued fixture absent`; `frontend/src/lib/owned-fixture-framework.test.ts::adversarial: genuine Vitest body and beforeEach throws clean once before passing companions` |
+| TCF-003 | Inject removal throw before work, after partial work and after complete removal; separately return without removal. Observe exactly one invocation, retained pending/FAILED state and refusal of end/begin/close without a second call. Real child absence is accepted only after intact root/ancestor identity; EACCES/ENOTDIR and missing root propagate. | `frontend/src/lib/owned-fixture-group.test.ts::adversarial: exclusive creation refuses EEXIST and preserves the unissued sentinel`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: failed identity capture after mkdir preserves the unowned path`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: a throw after mkdir preserves the unowned path`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: ordinary root replacement refuses removal and preserves both identities`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: ordinary child replacement refuses removal and preserves both identities`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: ordinary ancestor replacement refuses removal and preserves both identities`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: a root link refuses removal and preserves its separate target`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: a child link refuses removal and preserves its separate target`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: an ancestor link refuses removal and preserves its separate target`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: a dangling child link is not owned absence`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: removal throw before work stays pending and is never retried`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: removal throw after partial work stays pending and is never retried`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: removal throw after all work stays failed and is never retried`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: returned child presence stays pending and is never retried`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: real child absence is accepted only under its intact root and ancestors`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: EACCES is refused without removing or losing the stat sentinel`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: ENOTDIR is refused without removing or losing the stat sentinel`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: a missing root is not owned child absence`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: unknown leftovers block nonrecursive close and remain terminal` |
+| TCF-004 | Use actual owned-root directory links/junctions for separate root/child/ancestor/dangling-child refusals and an inner-link target-survival control. Link unavailability is an explicit failure, never a platform pass. Every target remains inside the controls' independently owned outer sandbox. | `frontend/src/lib/owned-fixture-group.test.ts::adversarial: a root link refuses removal and preserves its separate target`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: a child link refuses removal and preserves its separate target`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: an ancestor link refuses removal and preserves its separate target`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: a dangling child link is not owned absence`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: an inner directory link is unlinked and its separate target survives` |
+| TCF-005 | A nested real tree ends before the next case; empty close uses only nonrecursive rmdir. Unknown leftover markers remain and close fails terminally. Later run the unchanged full frontend npm test script with its64 original Node and178 original Vitest cases plus separate new lifecycle controls, default scheduling and10-second hook limit. | `frontend/src/lib/owned-fixture-group.test.ts::adversarial: normal nested cleanup observes absence in the next case and closes an empty root`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: unknown leftovers block nonrecursive close and remain terminal`; `frontend/src/lib/owned-fixture-group.test.ts::adversarial: the case after a dynamic skip observes its issued fixture absent` |
+
+Controls use real filesystem scopes plus minimal per-group lstat/mkdir/remove fault callbacks, without global filesystem overrides. Their outer sandbox has its own exclusive native/physical ownership checks and is retained on unexpected failure. Cooperative exclusivity and Node link-removal semantics still need actual platform qualification; no check promises atomic immunity to a hostile rename or termination of blocked synchronous IO.
+
+All new controls and the unchanged complete default `npm test` in frontend require a fresh reviewed source/runtime/dependency image, an external physical CAOS_TEMP_ROOT and complete owned captures. Vite configuration imports, its existing commit probe, Node child tests, Vitest bootstrap, original copier subprocesses and cleanup are real cost. Do not replace the default with serial scheduling, increase a timeout, call an intentional dynamic-skip probe a passed platform test or relabel earlier failures. Source authoring and metadata proof leave actual RED/GREEN, full tests, type/build/SDD, independent review, release and installed-consumer adoption HELD.
+
+## Genuine failed-child framework lifecycle
+
+The TCF-002 throw-path supplement is source-authored, not an observed framework
+result. One new parent gate runs the same byte-bound six-case child twice using
+the actual installed Vitest5.0.3 CLI and helper. Healthy runs first with all six
+cases passing. The second run enables only three assigned throws: body before
+fixture issuance, body after issuance, and partial setup in beforeEach. All three
+following actual companions must pass and prove prior token consumption and
+path absence with their own active token. The child never uses manual finally
+to replace the framework afterEach transition.
+
+| requirement | adversarial check | gate |
+|---|---|---|
+| TCF-006 | Require healthy native0/sixpassed then adverse native1/exactthreeassignedfailed andthreecompanionspassed, no pending/todo; actual JSON failure titles/first-line markers/phase witnesses;25ordered witnesses including six ends exactly once and empty close; separate real Reporter completion exactlyonce/module1/unhandled0/expectedreason. Any other failure is infrastructure, never a successful assigned refusal. | `frontend/src/lib/owned-fixture-framework.test.ts::adversarial: genuine Vitest body and beforeEach throws clean once before passing companions` |
+
+Both runs use normal Node environment and default Vitest test/hook limits, with
+no worker/serial override, install, vendor copy or junction. A minimal plain
+child config confines generated source/cache/reports to an exclusively owned
+external directory and aliases vitest only to its real installed API entry.
+It does not replace the parent frontend configuration or full default test.
+
+Per child: stdout/stderr each<=262144bytes, JSON report<=131072bytes, witness
+<=65536bytes and completion<=4096bytes; all reads are bounded before parsing.
+The actual JSON reporter omits unhandledErrors, so a separate byte-bound tiny
+reporter uses the pinned onTestRunEnd(modules,unhandledErrors,reason) API and
+requires zero unhandled errors. stderr must be empty. Natural spawn status, no
+error/signal, all six exact states, marker messages, hooks and source bindings
+are checked together; exit1 alone is insufficient.
+
+Unexpected failures preserve the issued external scope and bounded raw captures.
+Only after every assertion passes does the parent emit a full byte-reversible
+synthetic receipt, sized<=2097152bytes including JSON escaping before writing,
+then clean its verified owned outer child and empty group. Complete enclosing
+capture remains required; no durability or whole-host descendant certificate
+is claimed. The expected failed child stays separate from passed parent/default
+counts. Existing64 Node/178 Vitest assertions remain protected. The historical12
+lifecycle definitions are refined into the28 scenarios below; the one
+intentional skip remains separately reported, never counted as passed.
+
+A prospective omitted-afterEach single-fault experiment would start from the
+healthy child and require the actual following companion/witness to fail. It is
+not part of these two default child runs and is not claimed executed or required
+by this gate's measured evidence. Actual framework runs, source review, full
+default tests, type/build/SDD/shared release and installed-consumer adoption stay
+HELD until independently performed.
+
+
+## Measured-failure scenario granularity (Template235, 2026-12-13)
+
+The immutable historical592-source diagnostic naturally exited1:12 tests,
+10 passed,1 token-control timeout at5081.140448ms against5000ms, and1 intentional
+dynamic-skip probe whose following companion passed. Setup-throw4922.838406ms
+and ordinary-replacement4499.005227ms passed narrowly. These observations do
+not establish a filesystem cause, helper defect, speedup or a new timing pass.
+
+Under Root's reviewed778b contract and accepted498190 precode refinements, only
+the compound test scenarios are regrouped. The current28 literal unique titles
+derive from exact coverage (real absence and missing-root refusal are separate),
+not a27-case quota. The old12 compound bodies intentionally differ; all their
+per-scenario operations/assertions/poisons/aliases/errors/markers are mapped in
+the frozen before-body scenario contract. The original helper,178/64 assertions,
+integration/config/package/lock and all four genuine C1 source files stay exact.
+Each new direct case owns a fresh outer sandbox and has its real positive
+inside the case; no work moves into hooks. Original actual skip/companion hooks
+stay raw-exact. Link unavailability remains failure, not a platform pass.
+
+Per-case5000ms, hook10000ms, original boundary60000ms and existing C1 parent60000ms/
+child20000ms limits stay unchanged. Splitting12 definitions into28 changes the
+potential declared sum of test limits from60000ms to140000ms; that is not a
+hard preemption or unchanged whole-work budget. Existing hook/bootstrap/FS/
+validation/copy/capture costs remain additional. Root's focused inner360000ms+
+2000ms observation and outer420000ms+2000ms observation remain the SAME qualified
+finite enclosing/cumulative profile. If the whole source/runtime cost cannot
+fit, refuse; never extend it automatically or retry blindly.
+
+Conditional source counts increase: outer sandboxes11->27, positive(scope)
+invocations9->25, fixture groups36->53, reserved-slot attempts34->51, owned-child
+remove-port attempts20->37, actual default child-rm calls17->34 and successful
+empty group closes18->35. These are source-derived, not observed syscalls or
+performance. Cross-group still includes its positive plus both real scenario
+groups and may exceed5000ms. No split-only timing or speed claim is accepted.
+
+The13 literal invalid-basename inputs plus the separate duplicate-r0 refusal
+give14 name-refusal inputs; fake/path/stale/cross-group token aliases are also
+preserved explicitly. Current TCF001..005 gate lists name all relevant new
+scenarios. The unchanged genuine framework TCF-006 remains a separate gate.
+Actual new default-limit diagnostics/full npm test/C1/type/build/SDD/release and
+installed-consumer adoption remain HELD for independent Root qualification.

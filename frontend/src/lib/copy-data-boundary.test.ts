@@ -1,23 +1,36 @@
 // Shared copier boundary: invalid declarations must fail before overlay or hook side effects.
 // A product takes this file verbatim: these base-script tests must be adopted with the shared copier.
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createOwnedFixtureGroup, type OwnedFixtureCaseToken } from './owned-fixture-group';
 
 vi.setConfig({ testTimeout: 60_000 });
 const parent = resolve(process.env.CAOS_TEMP_ROOT?.trim() || tmpdir());
-const temp = mkdtempSync(join(parent, 'copy-boundary-'));
-afterAll(() => {
-  if (dirname(temp) !== parent || !temp.startsWith(join(parent, 'copy-boundary-'))) throw new Error('unexpected fixture root');
-  rmSync(temp, { recursive: true, force: true });
+const fixtures = createOwnedFixtureGroup(parent, 'copy-boundary-');
+const fixtureTokens = new WeakMap<object, OwnedFixtureCaseToken>();
+let activeFixtureToken: OwnedFixtureCaseToken | undefined;
+beforeEach((context) => {
+  const token = fixtures.beginCase();
+  fixtureTokens.set(context.task, token);
+  activeFixtureToken = token;
 });
+afterEach((context) => {
+  const token = fixtureTokens.get(context.task);
+  if (!token) return; // A failed begin never borrows another task's active token.
+  fixtures.endCase(token); // Failure preserves this association and terminal helper evidence.
+  fixtureTokens.delete(context.task);
+  if (activeFixtureToken === token) activeFixtureToken = undefined;
+});
+afterAll(() => fixtures.close());
 const scripts = dirname(fileURLToPath(new URL('../../scripts/copy-data.mjs', import.meta.url)));
 let next = 0;
 function fixture() {
-  const repo = join(temp, `r${next++}`);
+  if (!activeFixtureToken) throw new Error('fixture requires its active issued case');
+  const repo = fixtures.registerCase(activeFixtureToken, `r${next++}`);
   const derived = join(repo, 'source', 'derived');
   const out = join(repo, 'frontend', 'public', 'data');
   const put = (rel: string, value: unknown) => {
