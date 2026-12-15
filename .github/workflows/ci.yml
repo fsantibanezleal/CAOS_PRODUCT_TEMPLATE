@@ -63,6 +63,8 @@ jobs:
       - name: An animated SVG carries its reduced-motion block and plays ten seconds at most (shell 0.14.0, reuses the shell's analysis)
         run: python scripts/check_svg_animation.py
       - name: One deploy place
+        env:
+          CAOS_TEMPLATE_WEBSITE_DELIVERY: ${{ vars.CAOS_TEMPLATE_WEBSITE_DELIVERY }}
         run: python scripts/check_deploy_place.py
       - name: The SDD technology table is the pinned dependencies (spec area)
         run: python scripts/check_tech_matrix.py
@@ -90,7 +92,7 @@ jobs:
           [ "$code" -eq 0 ] || [ "$code" -eq 2 ]
 
       - name: Set the Pages base path for the release build
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && (github.repository != 'fsantibanezleal/CAOS_PRODUCT_TEMPLATE' || vars.CAOS_TEMPLATE_WEBSITE_DELIVERY == 'true')
         run: |
           if [ ! -s frontend/public/CNAME ]; then
             echo "::error::Pages releases require the product's own-domain CNAME"; exit 1
@@ -114,7 +116,7 @@ jobs:
           CAOS_TEMP_ROOT: ${{ github.workspace }}/../_caos_data/_Temp/template-unit
         run: python scripts/check_web_baseline.py
       - name: Upload the validated Pages artifact
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && (github.repository != 'fsantibanezleal/CAOS_PRODUCT_TEMPLATE' || vars.CAOS_TEMPLATE_WEBSITE_DELIVERY == 'true')
         uses: actions/upload-pages-artifact@v3
         with:
           path: frontend/dist
@@ -230,7 +232,7 @@ jobs:
         run: python scripts/check_ci_budget.py
 
   deploy:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.repository != 'fsantibanezleal/CAOS_PRODUCT_TEMPLATE' || vars.CAOS_TEMPLATE_WEBSITE_DELIVERY == 'true')
     needs: [checks, guards]
     permissions:
       contents: read

@@ -10,6 +10,7 @@ Stdlib only. Usage: python scripts/check_deploy_place.py
 """
 from __future__ import annotations
 
+import os
 import re
 import sys
 from pathlib import Path
@@ -65,13 +66,25 @@ def main() -> int:
     if target not in PLACES:
         print(f"deploy place: unsupported target {target!r}; expected pages, vps, or vps-static+vps-service")
         return 1
-    template = (ROOT / ".template-source").exists()
+    sentinel = ROOT / ".template-source"
+    template = (sentinel.is_file() and not sentinel.is_symlink()
+                and os.environ.get("GITHUB_REPOSITORY") == "fsantibanezleal/CAOS_PRODUCT_TEMPLATE")
     if template and target == "pages":
-        error = pages_cname_error(ROOT)
-        if error:
-            print(f"deploy place: {error}")
+        flag = os.environ.get("CAOS_TEMPLATE_WEBSITE_DELIVERY", "")
+        if flag not in ("", "false", "true"):
+            print("deploy place: source delivery flag must be empty, false or true")
             return 1
-        print(f"deploy place: OK, {target} (template: both on-ramps kept until instantiation)")
+        website = flag == "true"
+        if website:
+            error = pages_cname_error(ROOT)
+            if error:
+                print(f"deploy place: {error}")
+                return 1
+        elif (ROOT / "frontend" / "public" / "CNAME").exists() or (ROOT / "frontend" / "public" / "CNAME").is_symlink():
+            print("deploy place: source artifact delivery must not carry a website CNAME")
+            return 1
+        mode = "website" if website else "source artifact"
+        print(f"deploy place: OK, {target} (template {mode}: both on-ramps kept until instantiation)")
         return 0
 
     pages_workflow = (ROOT / ".github" / "workflows" / "deploy-pages.yml").is_file()

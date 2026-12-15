@@ -58,3 +58,13 @@ the guarded `readiness_check` in the product checkout. The provider receives the
 judged. Template-only manifest-index, `contracts` inventory and catalog-hash assumptions are skipped for that lane;
 required-path, source-identity, payload-hash, contract-metadata and configured validator checks remain active. The
 default template lane retains its strict manifest and contract inventory checks. RP-032 covers the integration.
+
+## Source artifact delivery for the required EntropyForge dependency
+
+Prospective design for issue255. This repository can deliver a source artifact without creating a separate public website. The source role requires both a regular non-symlink .template-source marker and exact GITHUB_REPOSITORY fsantibanezleal/CAOS_PRODUCT_TEMPLATE; marker alone, missing context or another repository never relaxes product domain or deploy-place checks. With that role, default delivery requires CNAME absent. CAOS_TEMPLATE_WEBSITE_DELIVERY equal to true explicitly selects a website and requires a canonical custom CNAME. No DNS ownership or live-site acceptance is inferred.
+
+The CI deploy caller uses the same exact repository/flag policy and remains main-only. All non-Template repositories retain their existing main-only behavior independent of this flag. The deploy-place step receives the same flag; all tests, guards, builds, triggers, deadlines and the reusable deployment workflow remain unchanged. Source artifact promotion must skip deployment rather than disable CI or manufacture a passing deployment result. No new marker or framework is added. Instantiation still writes a product-owned Pages CNAME even when none was inherited; the actual initializer is tested without running generated commands.
+
+The same source-delivery predicate applies to all Pages-only CI operations: the CNAME/base-path precheck, Pages artifact upload and deploy caller. Actual build and unit steps remain unconditional. A source artifact neither needs a website CNAME nor uploads a Pages deployment payload.
+
+The source-role website flag accepts only the canonical strings empty, false and true. Any other value refuses before artifact or website acceptance. This keeps the accepted boundary consistent with Actions string comparisons, which ignore case, without changing ordinary-product flag independence.
