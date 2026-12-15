@@ -9,7 +9,7 @@ PowerShell: ./scripts/local/00_install-prereqs.ps1
 
 Bash: bash scripts/local/00_install-prereqs.sh
 
-The default checks Python>=3.12, Node ^22.12.0 || ^24.0.0 || >=26.0.0 and git. Newer compatible installations are accepted.
+The default checks Python>=3.12, Node ^22.22.0 || ^24.0.0 || >=26.0.0 and git. The 22.x floor matches the router's actual Node requirement; 22.21 and earlier, 23 and 25 are refused. Compatible 24.x and >=26 installations are accepted.
 Only -Install / --install requests installation of missing prerequisites, through winget on Windows or Homebrew
 where available. Otherwise the command explains the manual repair. No global Python package is installed.
 PYTHON can select an existing interpreter path, including one containing spaces.

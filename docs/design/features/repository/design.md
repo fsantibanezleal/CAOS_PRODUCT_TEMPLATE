@@ -2,7 +2,7 @@
 
 One standard-library helper implements the four numbered steps; thin parallel shell entrypoints dispatch to it from their own location. A small checked-in JSON configuration declares environments, API activation, required artifacts and actual producer commands. Existing flat commands remain compatible.
 
-Prerequisite checks accept Python 3.12 or newer and Node satisfying the matching package/lock range ^22.12.0 || ^24.0.0 || >=26.0.0; explicit system installation uses a supported platform package manager and never replaces compatible installed software. Initialization copies nonsecret example settings without evaluating dotenv text, preserves an existing file, and fingerprints recursive requirements and the npm lock before successful environment-local installation.
+Prerequisite checks accept Python 3.12 or newer and Node satisfying the matching package/lock range ^22.22.0 || ^24.0.0 || >=26.0.0. The 22.x floor meets the router's actual engine requirement; 22.21 and earlier, 23 and 25 refuse. Explicit system installation uses a supported platform package manager and never replaces compatible installed software. Initialization copies nonsecret example settings without evaluating dotenv text, preserves an existing file, and fingerprints recursive requirements and the npm lock before successful environment-local installation.
 
 Generation requires an external CAOS_TEMP_ROOT. Each run owns a fresh stage with data/derived, models and checkpoints. Every producer destination is explicit, including measured outputs and ONNX/checkpoint paths. A narrow bridge calls existing producer APIs when a CLI lacks an output option; scientific sources and fingerprint inputs remain unchanged. Source caches use the configured external CAOS_DATA_ROOT. The staged metadata view uses the real catalog/schemas and VERSION for existing artifact/document validators and readiness computation.
 
@@ -58,3 +58,13 @@ the guarded `readiness_check` in the product checkout. The provider receives the
 judged. Template-only manifest-index, `contracts` inventory and catalog-hash assumptions are skipped for that lane;
 required-path, source-identity, payload-hash, contract-metadata and configured validator checks remain active. The
 default template lane retains its strict manifest and contract inventory checks. RP-032 covers the integration.
+
+## Source artifact delivery for the required EntropyForge dependency
+
+Prospective design for issue255. This repository can deliver a source artifact without creating a separate public website. The source role requires both a regular non-symlink .template-source marker and exact GITHUB_REPOSITORY fsantibanezleal/CAOS_PRODUCT_TEMPLATE; marker alone, missing context or another repository never relaxes product domain or deploy-place checks. With that role, default delivery requires CNAME absent. CAOS_TEMPLATE_WEBSITE_DELIVERY equal to true explicitly selects a website and requires a canonical custom CNAME. No DNS ownership or live-site acceptance is inferred.
+
+The CI deploy caller uses the same exact repository/flag policy and remains main-only. All non-Template repositories retain their existing main-only behavior independent of this flag. The deploy-place step receives the same flag; all tests, guards, builds, triggers, deadlines and the reusable deployment workflow remain unchanged. Source artifact promotion must skip deployment rather than disable CI or manufacture a passing deployment result. No new marker or framework is added. Instantiation still writes a product-owned Pages CNAME even when none was inherited; the actual initializer is tested without running generated commands.
+
+The same source-delivery predicate applies to all Pages-only CI operations: the CNAME/base-path precheck, Pages artifact upload and deploy caller. Actual build and unit steps remain unconditional. A source artifact neither needs a website CNAME nor uploads a Pages deployment payload.
+
+The source-role website flag accepts only the canonical strings empty, false and true. Any other value refuses before artifact or website acceptance. This keeps the accepted boundary consistent with Actions string comparisons, which ignore case, without changing ordinary-product flag independence.

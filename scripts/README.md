@@ -16,6 +16,13 @@ standard library only).
 | `dev.sh` / `dev.ps1`, `smoke.sh` / `smoke.ps1` | local development and a sandboxed smoke run |
 | `instantiate.py` | makes a product from the template (identity, licence, version, deploy place) |
 
+## Before a push
+
+| Script | What it does |
+|---|---|
+| `ci_local.py` | runs the `run:` steps of `.github/workflows/ci.yml` locally, read from the workflow, in a private `.venv-ci`; `--job <name>` runs one job, `--fast` reuses a current `frontend/node_modules`, `--list` prints the steps; on Windows it runs the steps in Git for Windows' Bash, never WSL's `bash.exe` |
+| `hooks/pre-push` | opt-in hook that runs `ci_local.py --fast` before each push: `git config core.hooksPath scripts/hooks` |
+
 ## Guards
 
 | Script | What it enforces |

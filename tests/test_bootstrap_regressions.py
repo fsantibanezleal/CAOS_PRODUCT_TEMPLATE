@@ -646,12 +646,15 @@ def test_adversarial_locked_node_engines(workflow, tmp_path, monkeypatch, capsys
     for name in ("package.json", "package-lock.json"):
         write(tmp_path / "frontend" / name, (ROOT / "frontend" / name).read_text())
     declared = json.loads((ROOT / "frontend/package.json").read_text())["engines"]["node"]
-    assert declared == "^22.12.0 || ^24.0.0 || >=26.0.0"
+    assert declared == "^22.22.0 || ^24.0.0 || >=26.0.0"
     for version, accepted in (
         ((22, 0, 0), False),
         ((22, 11, 9), False),
-        ((22, 12, 0), True),
+        ((22, 12, 0), False),
+        ((22, 21, 99), False),
+        ((22, 22, 0), True),
         ((23, 0, 0), False),
+        ((24, 0, 0), True),
         ((24, 14, 1), True),
         ((25, 0, 0), False),
         ((26, 0, 0), True),

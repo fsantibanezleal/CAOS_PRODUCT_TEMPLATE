@@ -7,6 +7,8 @@ guard `scripts/check_sdd.py` holds every requirement to a gate that exists.
 
 ## Problem and non-goals
 
+Notebook check copies preserve ordinary root dependency manifests with exact names and bytes (NB-095), admitting the complete source/destination set before writes. Redirected work roots, ambiguous or orphan names, non-files and destination hard links refuse before kernel execution. The [root requirement design](features/notebooks/root-requirements.md) specifies the trusted-input boundary, compatibility cases and permanent runner tests; source-bound lessons retain their provenance rather than overriding the base runner.
+
 Problem: show, end to end, how a CAOS product turns cases into committed artifacts, replays them, re-runs them
 live, and proves each step: a pipeline that bakes and checks cases, a web workbench that reads and recomputes
 them, documentation transcribed from sources, and gates that fail when any of it breaks.
@@ -66,6 +68,8 @@ the page text of the works was not re-read for this release, only their Crossref
 found" cells restate the reason the example cites each work, not a quotation.
 
 ## Sizing and contracts
+
+The web's generated contract types use a [bounded schema-aware code-generation view](features/contracts/code-generation.md). It preserves direct external-definition compatibility, hoists supported inline/nested definitions with injective owned names, and resolves source-scoped pointers before calling the actual producer. CT-043--046 define semantic, byte-preservation and refusal requirements; the owning Node controls include the real TypeScript compiler. Unsupported resource scopes remain explicit refusals, and no canonical contract JSON is modified.
 
 The design rests on two artifacts of contract-first parallel delivery (ADR-0080): the sizing, kept with the
 coordination records outside the product (for this release: the repositories, components, modules with their owner
@@ -140,10 +144,10 @@ resolves it to. The runtimes are Python 3.12 (CI; the device's venv may be newer
 | contracts | openapi-spec-validator | 0.9.0 | validates `docs/contracts/api.openapi.json` | none: the only maintained validator for the OpenAPI 3.1 document |
 | API | fastapi | 0.143.0 | the dormant `app/`, run by the API contract tests | flask, rejected: no response models to compare with the OpenAPI document |
 | API | httpx | 0.28.1 | the test client of the dormant `app/` | requests, rejected: FastAPI's test client needs httpx |
-| shell | @fasl-work/caos-app-shell | 0.26.4 | the shared app shell with ADR-0082 story framing, full-width configurable Focus stages, preserved context and controls, URL-restored view state, measured stage geometry, settled callout measurement, stable chart redraws, natural plot-card headers, responsive callout values, correct fitted-deck semantics and chart readouts that wrap and keep the keyboard crosshair (pinned exactly, ADR-0078) | a hand-rolled shell, forbidden by ADR-0078 |
+| shell | @fasl-work/caos-app-shell | 0.26.5 | the shared app shell with ADR-0082 story framing, full-width configurable Focus stages, preserved context and controls, URL-restored view state, measured stage geometry, settled callout measurement, stable chart redraws, natural plot-card headers, responsive callout values, correct fitted-deck semantics and chart readouts that wrap and keep the keyboard crosshair (pinned exactly, ADR-0078) | a hand-rolled shell, forbidden by ADR-0078 |
 | web | react | 19.3.0 | the UI | none: the shell requires it |
 | web | react-dom | 19.3.0 | the UI renderer | none: the shell requires it |
-| web | react-router | 8.4.0 | the routes | none: the shell requires it |
+| web | react-router | 8.5.3 | declarative browser routes; supports Node 22.22 or newer | Framework SSR and RSC are not used by this static app |
 | web | zustand | 5.0.15 | the workbench selection store | redux, rejected: one store of a few keys |
 | web | katex | 0.19.1 | typeset equations on the pages | MathJax, rejected: heavier and slower to render |
 | web | lucide-react | 1.52.0 | icons | the shell's own set where it has one |
@@ -152,12 +156,12 @@ resolves it to. The runtimes are Python 3.12 (CI; the device's venv may be newer
 | build | @vitejs/plugin-react | 6.1.1 | the React transform for vite | none |
 | build | typescript | 5.9.3 | type check of the web and the generated contract types | none |
 | build | openapi-typescript | 7.13.0 | generates `contract.gen.ts` from the OpenAPI document | hand-written types, rejected: they drift (the build checks them) |
-| build | minimatch | 11.0.1 | scoped patched glob dependency for the contract generator; the guarded adapter preserves its legacy consumer | Redocly 2.x override rejected: incompatible private imports |
+| build | minimatch | 11.0.10 | scoped patched glob dependency for the contract generator; exact-version and vendor-byte adapter preserves its legacy consumer | Redocly 2.x has incompatible private imports; returning to 5.1.9 would require separately retiring the adapter |
 | build | @types/node | 24.19.1 | types of the build scripts | none |
 | build | @types/react | 19.3.0 | types of React | none |
 | build | @types/react-dom | 19.3.0 | types of React DOM | none |
 | tests | vitest | 5.0.3 | the web unit tests | jest, rejected: needs a transform for the vite config |
-| gate | playwright | 1.63.0 | the measured UI gate (`npm run gate`), local only | cypress, rejected: heavier install |
+| gate | playwright | 1.66.0 | the measured UI gate (`npm run gate`), local only; exact validated Chromium160 toolchain | cypress, rejected: heavier install |
 
 ### Shell 0.26.3 adoption
 
@@ -264,6 +268,18 @@ fonts, and 35 KB of artifacts, 1.9 MB in all, measured on the 2026-10-12 build, 
 
 ## Risks and kill criteria
 
+### Responsive documentation diagrams
+
+The ordered pipeline/compartment figures use native browser text layout rather than scaling a fixed SVG
+viewBox. Their labels and edge annotations remain at least 13 CSS pixels at 100% zoom, wrap inside their own
+nodes without breaking ordinary words, and preserve every stage in source order. A container at most 1050px wide stacks the same sequence;
+wider containers use equal flexible nodes. Native wrapping handles actual font metrics, including the
+official wider-font profile, without a canvas measurement dependency or a two-line character heuristic.
+No label is truncated, hidden or shrunk to obtain a passing fit. The browser check measures actual text
+ranges against their own node bounds on phone, tablet and desktop, in both languages/themes/font profiles.
+SVG rate arrows use constant user-space marker dimensions while their shaft width continues to encode
+flow magnitude. Actual scene callout targets, mobile axes and font sizes require separate rendered checks.
+
 - Risk: an instantiated product keeps pieces of the example. Kill: `scripts/check_template_residue.py` fails.
 - Risk: the two engines drift. Kill: the parity test fails.
 - Risk: a test rewrites the committed artifacts. Kill: the session guard in `tests/conftest.py` fails the run.
@@ -287,7 +303,7 @@ How the example meets the ADRs it is bound by, and where the base carries the ru
 | ADR-0071 | the page is the viewport; one tab row; drawing at least 60% of the App viewport, 80% in Focus | the shell's `CaseWorkbench`; the gate (G5, G6, G18) |
 | ADR-0074 | CI runs cheap checks only | `.github/workflows/ci.yml`, `scripts/check_ci_budget.py` |
 | ADR-0075 | every requirement names its gate | `docs/design/features/`, `scripts/check_sdd.py` |
-| ADR-0078 | rules live in the base | shell 0.26.4 (pinned exactly) and this template; no product re-implements them |
+| ADR-0078 | rules live in the base | shell 0.26.5 (pinned exactly) and this template; no product re-implements them |
 | ADR-0080 | contract-first parallel delivery: catalog, one schema per boundary, providers, declared states, readiness | `docs/contracts/`, `tests/contracts/`, `frontend/src/readiness/`, `scripts/check_contracts.py`, `scripts/check_readiness.py` |
 | ADR-0082 | every app records V1–V6 with product-specific data/interaction contracts; story mode has 3–6 directly linked finding steps, a dominant stage, docked panel, sourced in-stage callouts, accessible playback, linked interaction and measured motion/performance | `docs/design/SDD.md` catalog checked by `scripts/check_sdd.py`; shell primitives and G21 measure route, evidence, linkage, transitions, reduced motion, phone layout, LCP, frame rate and interaction latency; the story's steps are declared in `product.json` `showcase.story_routes` and `scripts/check_sdd.py` fails a missing or malformed list; `frontend/scripts/check_story_mode.mjs` checks each declared step framed and numbered, direct step links, pause on input and exit to the App; `tests/template/story_example.mjs` checks the example's four distinct live views, shared cursor, exact return and phone clearance; V2 is explicitly replaced by the S→I and I→R transition view because this SIR example has no physical equipment; V5 is implemented as the selected forward-Euler update and tested against the live run |
 

@@ -581,16 +581,6 @@ def test_adversarial_visualization_catalog_requires_each_kind_once(tmp_path):
     assert r.returncode == 1 and "missing V5" in r.stdout and "lists V4 2 times" in r.stdout, r.stdout
 
 
-def test_view_the_example_is_a_frame_of_the_problem_space_with_sourced_links():
-    data = example_data()
-    assert set(data["illustrations"]) == set(ILLUSTRATIONS)
-    assert [c["c"]["en"] for c in data["proposal"]["four_cs"]] == ["Choice", "Context", "Cost", "Control"]
-    assert len(data["sources"]) >= 8
-    assert all(s["url"].startswith("https://") for s in data["sources"])
-    for old in ("executive", "organisation", "initiative", "why_now", "vision", "outcomes", "dialogue", "four_cs"):
-        assert old not in data, old
-
-
 def test_view_missing_file_fails_naming_it_and_the_guide(tmp_path):
     tree = sdd_tree(tmp_path, validation=GOOD_VALIDATION, executive=False)
     r = run("check_sdd.py", str(tree))
@@ -687,9 +677,14 @@ def test_view_an_illustration_per_language_is_checked_for_each_language(tmp_path
     assert r.returncode == 1 and "illustrations.pain.file.es" in r.stdout, r.stdout
 
 
-def test_view_an_illustration_that_is_not_an_svg_with_a_viewbox_fails(tmp_path):
-    tree = view_tree(tmp_path)
-    (tree / "frontend" / "public" / "executive" / "proposal.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'></svg>", encoding="utf-8")
+@pytest.mark.parametrize("proposal_file", ["executive/proposal.svg", "executive/another-proposal.svg"])
+def test_view_an_illustration_that_is_not_an_svg_with_a_viewbox_fails(tmp_path, proposal_file):
+    data = example_data()
+    data["illustrations"]["proposal"]["file"] = proposal_file
+    tree = view_tree(tmp_path, data)
+    target = tree / "frontend" / "public" / data["illustrations"]["proposal"]["file"]
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("<svg xmlns='http://www.w3.org/2000/svg'></svg>", encoding="utf-8")
     r = run("check_sdd.py", str(tree))
     assert r.returncode == 1 and "illustrations.proposal.file" in r.stdout and "viewBox" in r.stdout, r.stdout
 

@@ -32,6 +32,22 @@ def test_every_guard_passes_on_the_clean_copy(repo: Path) -> None:
     assert r.returncode == 0 and "every boundary is real" in r.stdout, r.stdout
 
 
+def test_pages_deploy_reuses_the_ci_build_and_waits_for_release_guards(repo: Path) -> None:
+    ci = (repo / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    pages = (repo / ".github/workflows/deploy-pages.yml").read_text(encoding="utf-8")
+
+    assert "uses: ./.github/workflows/deploy-pages.yml" in ci
+    assert "needs: [checks, guards]" in ci
+    assert "if: github.ref == 'refs/heads/main'" in ci
+    assert "uses: actions/upload-pages-artifact@v3" in ci
+    assert ci.index("Set the Pages base path") < ci.index("npm run build")
+    assert "VITE_BASE: /" in ci
+    assert "workflow_call:" in pages
+    assert "uses: actions/deploy-pages@v4" in pages
+    assert "npm ci" not in pages and "npm run build" not in pages
+    assert '--sha "${{ github.sha }}"' in pages
+
+
 # ---------------------------------------------------------------- check_sdd
 
 def test_sdd_a_requirement_naming_a_test_that_does_not_exist(repo: Path) -> None:

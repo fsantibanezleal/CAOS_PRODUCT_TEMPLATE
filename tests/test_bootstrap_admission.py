@@ -48,7 +48,7 @@ def test_adversarial_instantiation_validates_namespace_before_identity_writes(tm
 
     monkeypatch.setattr(inst, "write", first_write)
     monkeypatch.setattr(sys, "argv", ["instantiate", "--slug", slug, "--name", "Example", "--repo", "CAOS_Example",
-                                    "--deploy", "pages", "--visibility", "public", "--tagline-en", "English line",
+                                    "--deploy", "pages", "--domain", "example.fasl-work.com", "--visibility", "public", "--tagline-en", "English line",
                                     "--tagline-es", "Spanish line", "--no-run"])
     if slug == "demo":
         with pytest.raises(FirstIdentityWrite):

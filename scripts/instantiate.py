@@ -14,7 +14,7 @@ What it does, in order:
      it started from in .template-version (ADR-0078: a product adopts a later base deliberately);
   4. writes the MIT LICENSE with the year and the holder;
   5. writes deploy/TARGET and removes the other deploy place (one deploy place, decided first): `pages` removes the
-     VPS unit and site templates and, with --domain, writes frontend/public/CNAME; `vps` removes the Pages workflow
+     VPS unit and site templates and writes its required custom-domain CNAME; `vps` removes any inherited CNAME and Pages workflow
      and fills the unit and site templates with the slug and domain;
   6. deletes the sentinel, the template blueprint files (STRUCTURE.md, .vscode/), the template's own guide to
      instantiating (docs/guides/00_instantiate.md) and the template's own tests (tests/template/, the planted-defect
@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import importlib.util
 import json
 import re
@@ -48,6 +49,20 @@ def portable_slug(value: str) -> bool:
     policy = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(policy)
     return policy.safe_environment_component(value)
+
+def canonical_domain(value: str) -> str:
+    """Admit a product hostname, without claiming DNS ownership or live delivery."""
+    if (type(value) is not str or not value or len(value) > 253
+            or value != value.lower() or not value.isascii()):
+        raise ValueError("--domain needs a lower-case ASCII custom hostname")
+    labels = value.split(".")
+    if (len(labels) < 2 or any(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part) is None
+                               for part in labels)
+            or labels[-1].isdigit() or re.fullmatch(r"0x[0-9a-f]+", labels[-1]) is not None
+            or value == "github.io" or value.endswith(".github.io")):
+        raise ValueError("--domain needs the product's custom DNS hostname, not a URL, IP or github.io address")
+    return value
+
 OWNER = "fsantibanezleal"
 HOLDER = "Felipe Santibáñez-Leal"
 
@@ -180,21 +195,19 @@ def areas(a: argparse.Namespace) -> list[str]:
         "[guides](docs/guides.md) and the case pages. |",
         "| Tests and gates | [`tests/`](tests/), [`scripts/`](scripts/) | active | `python -m pytest` and the checks "
         "(`scripts/check_*.py`). See [scripts/README.md](scripts/README.md). |",
-        f"| Deploy | [`deploy/`](deploy/) | active: deployed to {a.deploy} | Where it is deployed and how, never credentials. |",
+        f"| Deploy | [`deploy/`](deploy/) | active: configured for {a.deploy} | Where it is deployed and how, never credentials. |",
         "",
     ]
 
 
 def readme(a: argparse.Namespace) -> str:
     repo = f"{OWNER}/{a.repo}"
-    site = f"https://{a.domain}" if a.domain else (f"https://{OWNER}.github.io/{a.repo}/" if a.deploy == "pages" else "")
+    site = f"https://{canonical_domain(a.domain)}"
     badges = [
         f"[![CI](https://img.shields.io/github/actions/workflow/status/{repo}/ci.yml?branch=main&label=CI)](https://github.com/{repo}/actions)",
         f"[![License](https://img.shields.io/github/license/{repo})](LICENSE)",
         f"[![Version](https://img.shields.io/github/v/tag/{repo}?label=version&sort=semver)](https://github.com/{repo}/tags)",
     ]
-    if site and a.visibility == "public":
-        badges.append(f"[![Live](https://img.shields.io/badge/site-live-2ea44f)]({site})")
     return "\n".join([
         f"# {a.name}",
         "",
@@ -252,7 +265,7 @@ def main() -> int:
     p.add_argument("--name", required=True)
     p.add_argument("--repo", required=True, help="the GitHub repository name, for example CAOS_Contraste")
     p.add_argument("--deploy", required=True, choices=("pages", "vps"))
-    p.add_argument("--domain", default="", help="the custom domain, for example contraste.fasl-work.com")
+    p.add_argument("--domain", default="", help="required own-domain hostname for Pages or VPS, for example contraste.fasl-work.com")
     p.add_argument("--visibility", required=True, choices=("public", "private"))
     p.add_argument("--tagline-en", required=True)
     p.add_argument("--tagline-es", required=True)
@@ -270,8 +283,10 @@ def main() -> int:
     if a.name.strip() in {"", "CAOS Product"} or not a.tagline_en.strip() or not a.tagline_es.strip():
         print("instantiate: --name, --tagline-en and --tagline-es must be the product's own")
         return 2
-    if a.deploy == "vps" and not a.domain:
-        print("instantiate: a VPS deploy needs --domain")
+    try:
+        canonical_domain(a.domain)
+    except ValueError as exc:
+        print(f"instantiate: {exc}; choose the own-domain URL and arrange its DNS before deployment")
         return 2
 
     # Validate before any identity write/removal: malformed CI must not leave a half-instantiated product.
@@ -347,12 +362,16 @@ def main() -> int:
     if a.deploy == "pages":
         remove("deploy/fasl-slug.service")
         remove("deploy/domain.nginx")
-        if a.domain:
-            write("frontend/public/CNAME", f"{a.domain}\n")
+        write("frontend/public/CNAME", f"{a.domain}\n")
     else:
+        remove("frontend/public/CNAME")
         remove(".github/workflows/deploy-pages.yml")
         remove("deploy/pages.md")
-        for src, dst in (("deploy/fasl-slug.service", f"deploy/fasl-{a.slug}.service"), ("deploy/domain.nginx", f"deploy/{a.domain}.nginx")):
+        # DNS permits 253-byte names; adding a suffix can exceed a filesystem's
+        # 255-byte component limit. Keep the full hostname in the configuration.
+        site_name = "site-" + hashlib.sha256(a.domain.encode("ascii")).hexdigest() + ".nginx"
+        for src, dst in (("deploy/fasl-slug.service", f"deploy/fasl-{a.slug}.service"),
+                         ("deploy/domain.nginx", "deploy/" + site_name)):
             text = (ROOT / src).read_text(encoding="utf-8").replace("<slug>", a.slug).replace("<domain>", a.domain)
             write(dst, text)
             remove(src)

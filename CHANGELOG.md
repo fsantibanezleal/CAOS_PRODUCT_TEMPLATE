@@ -2,6 +2,59 @@
 
 All notable changes to this template. Versions are X.XX.XXX; VERSION is the single source; every release is tagged.
 
+## [0.15.018] - 2026-12-15
+
+
+### Fixed
+
+- `scripts/ci_local.py` runs the steps in Git for Windows' Bash on Windows, found beside `git.exe`. From PowerShell,
+  PATH can reach WSL's `System32/bash.exe` first, which cannot read a Windows worktree's metadata (found in the Windows
+  validation of #239). The requirement is stated in `CONTRIBUTING.md` and `scripts/README.md`.
+
+- Reuse up to 128 Python syntax trees per SDD-check invocation, keyed by current source content and preserving mutation, skip and parse-error verdicts. The measured guard falls from 12.277 to 3.253 seconds without removing any plant or raising the CI timeout (issue251).
+
+- Normalize supported inline and nested contract definitions before actual type generation, preserving legacy external names/sharing and refusing unsupported scope, dangling pointers or collisions before target writes (issue221, CT-043--046). Source JSON remains canonical; real producer/compiler controls cover recursive types and escaped references. Emitted URI fragments encode literal percent and UTF-8 after JSON Pointer escaping, preserving exact targets and normalization roundtrip for root names and property tails.
+
+- Preserve exact ordinary root requirement-manifest inputs in notebook check copies, with complete name/redirect/file admission before writes and explicit refusal of destination hard links (issue219, NB-095). Source-bound lessons retain their provenance; in-place, absence, fresh-kernel, output-freshness and temporary-root behavior remain unchanged.
+
+### Changed
+
+- Deliver the Template source dependency as an artifact by default: no inherited website CNAME, an exact-repository explicit website opt-in and strict domains for every instantiated product. All code checks and tests remain active; no new Template website is delivered (issue255).
+
+
+- `scripts/ci_local.py` runs the `run:` steps of `.github/workflows/ci.yml` on the developer's machine, read from the
+  workflow itself so the local list cannot drift from CI's. CI runs only after a pull request lands on develop or main
+  (ADR-0074), so a guard that fails there has already turned the trunk red; in the two weeks to 2026-12-14 most red runs
+  across the products were guards (the SDD sections, the manuscripts, the readiness document, the changelog on a
+  release, lint, template residue) that this command finds before the push. It installs into `.venv-ci` (ignored),
+  fills the GitHub expressions for a local run, runs every step under `bash -eo pipefail` and lists every failure.
+  `scripts/hooks/pre-push` runs it before each push once enabled with `git config core.hooksPath scripts/hooks`.
+
+- For products: adopt `gen-contract-types.mjs`, the new `normalize-contract-document.mjs`, its owning Node test and the contract-feature documentation verbatim. `frontend/package.json` is product-owned: add `scripts/normalize-contract-document.test.mjs` to the serial Node part of the existing test command while retaining product-specific tests. Regenerate actual contract types, then run currency, TypeScript/build and full unit controls; do not copy this template's example schemas or generated types into a product.
+
+- `check_version_coherence.py` admits an `## [Unreleased]` entry above the released version between releases, and refuses
+  it on main (`GITHUB_REF`) or with `--release`. VERSION and the baked documents now move only with the release bake: a
+  version bumped early marked every baked document stale and turned develop red until the release.
+
+
+### Fixed
+
+- The notebook bar refuses a placeholder (NB-094): a marker token of `scripts/notebook_bar.json` (`placeholder.tokens`: PLACEHOLDER, TODO, TBD, FIXME, whole word and upper case, so the Spanish word "todo" is not one) in a markdown cell or a code comment, a placeholder phrase (`placeholder.phrases`, English and Spanish, any case) in a markdown cell, or a code cell that raises `NotImplementedError`. A markdown cell whose whole text was `PLACEHOLDER` passed every floor of a notebook that met them (CEFOP_DinHot 0.02.005 report review, finding F-N1). Measured on 758 notebooks of 21 product checkouts on 2026-12-07: none is flagged, so adopting it breaks no product. Tests `tests/test_check_notebooks.py::test_nb094_*`, adversarial `tests/adversarial/test_notebook_bar_refuted.py::test_adversarial_a_cell_that_only_says_placeholder_fails_the_bar`.
+- Retain exact Redocly source-byte protections with patched minimatch11.0.10, and derive dependency adversaries from the actual installed manifest/lock (issue184).
+- Require coverage of the exact union of explicitly declared contract catalogs, rejecting repeated IDs, escaping schemas and split or repeated inventory tables with or without GFM outer pipes (issue194).
+- Treat explicit raw numerical buffer formats as binary even when their bytes decode as UTF-8, while preserving corrupted-text and decoded-notebook control refusals (issue195).
+- Validate all declared index, manifest and artifact paths and their physical source/destination containment before removing or copying the public data overlay (issue188). Invalid declarations preserve the previous overlay and never invoke the product hook. Portable Unicode aliases, reserved Windows names, file/parent collisions, escaping links and overlapping provider/output roots refuse. Valid partial bakes, refused cases, variant artifacts and exact repeats retain their interfaces; admitted in-root links copy regular file bytes. This preflight does not claim transaction protection against concurrent filesystem mutation or executable hook behavior.
+- Test malformed executive illustrations at the product's actually declared filename, including an alternate name; keep the template example's authorship/source-count assertions in template-only tests (issue183). Production executive schema/guard requirements are unchanged.
+- Update the scoped contract-generator minimatch override to11.0.10 with the strict adapter and the declarative router to8.5.3. Match the Node22.x support floor to22.22.0 while preserving24.x and>=26 lanes (issue192). Vendor byte protections, shell0.26.4 and scientific inputs/models remain unchanged.
+
+### Adoption
+
+- Adopt the notebook-depth and content guards with their regressions. Products with additional authoritative catalogs declare `contract_catalogs` including the default catalog and provide one canonical contract inventory per additional catalog; all IDs must have bilingual teaching coverage. Existing single-catalog consumers remain strict.
+- Adopt both shared copier scripts, the new verbatim copy-boundary frontend test and portable executive guard tests together. Template-only example tests stay in the template. Run actual consumer artifact, partial/refusal/variant, copied-byte, executive and browser gates. A product hook cannot substitute for the pre-copy boundary.
+- Adopt the manifest/lock, strict codegen adapter/tests, bootstrap/runtime support documentation and actual SDD versions together. Run a clean install, contract generation/currency controls, unit/build checks and the complete installed-shell browser gate on each consumer.
+- Pin the published shared shell0.26.5 exactly and retain the matched manifest/lock. Run the complete installed-package consumer gate after adoption; a packed candidate pass alone does not complete release acceptance.
+- Story plots stretch through the product-owned column container without reserved shared selectors; the full packed candidate passed1,226states/zero failures/257captures. Full published-package acceptance is required before this version is tagged. Fixture cleanup and validation-manifest corrections preserve all assertions and original deadlines.
+
 ## [0.15.017] - 2026-11-30
 
 ### Changed
