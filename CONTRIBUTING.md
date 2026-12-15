@@ -43,6 +43,9 @@ See the project `README.md` for how to install dependencies and run the app and 
 Dependencies are installed into an isolated environment (a project-local virtualenv for Python, a local
 `node_modules` for Node), never globally.
 
+CI runs after a change lands on `develop` or `main`, so run its checks before you push: `python scripts/ci_local.py`
+(or enable the hook once with `git config core.hooksPath scripts/hooks`).
+
 ## License of contributions
 
 By contributing, you agree that your contributions are licensed under the same license as this repository
