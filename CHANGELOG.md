@@ -6,7 +6,7 @@ All notable changes to this template. Versions are X.XX.XXX; VERSION is the sing
 
 ### Changed
 
-- Pin shell 0.26.6 exactly. The shell retains the requested keyboard record when observations share a plotted coordinate. The packed candidate and published package each require the complete template gate (issue #258).
+- Pin published shell 0.26.7 exactly. The shell retains the requested keyboard record when observations share a plotted coordinate; the release also corrects npm publishing configuration. Validate the installed package with the complete template gate (issue #258).
 
 ## [0.15.018] - 2026-12-15
 
