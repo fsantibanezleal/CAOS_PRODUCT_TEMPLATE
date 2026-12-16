@@ -1,0 +1,1 @@
+- Keep scientific story labels and axes readable across viewport sizes, project callouts to visible subjects, and describe the observed finite trajectory and selected step accurately (issue #197).

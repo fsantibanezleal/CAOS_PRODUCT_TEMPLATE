@@ -22,5 +22,11 @@
   .template-story-drawing { padding-top: 130px; }
   .template-story-card { overflow: hidden; }
 }
+@media (max-width: 900px) {
+  /* Bind the filling plot to its card so the stage measures the viewport. */
+  .template-story-card > * { width: 100%; min-width: 0; }
+}
 
 .template-phase-readout { margin: .2rem 0; padding: .4rem .65rem; border-left: 3px solid var(--color-accent); background: var(--color-surface-2); font-variant-numeric: tabular-nums; }
+
+.template-story-annotation-state { position: absolute; top: .5rem; left: .75rem; right: .75rem; color: var(--color-fg-subtle); font-size: .875rem; }

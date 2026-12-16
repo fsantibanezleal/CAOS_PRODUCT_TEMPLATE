@@ -44,7 +44,7 @@ try {
   await assertMethodStep('1');
   await methodSlider.press('End');
   await assertMethodStep(await methodSlider.getAttribute('max'));
-  assert.equal(await directMethod.locator('[data-caos-callout="infections"] strong').innerText(), '0.00 people / step', 'the terminal sample has no next Euler update');
+  assert.equal(await directMethod.locator('[data-caos-callout="infections"] strong').innerText(), '0.00 people', 'the terminal sample has no next Euler update');
   await directMethod.close();
 
   for (const [lang, expected] of [['en', '0.000000 people'], ['es', '0,000000 personas']]) {
