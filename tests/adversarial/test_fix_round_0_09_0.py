@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from planting import ROOT, guard, make_tree, set_cell
+from planting import ROOT, document_guard_tree, guard, make_tree, set_cell
 from test_base_integrity_plants import declare, plant, track
 
 NODE = shutil.which("node")
@@ -90,12 +90,9 @@ def test_a_declared_npy_array_is_not_admitted_as_a_model_file(tree: Path) -> Non
 
 # ---------------------------------------------------------------- m2: the documents guard alone refuses a glob outside the repository
 
-DOC_INPUTS = ("scripts/check_documents.py", "scripts/check_contracts.py", "tests/contracts/contract_schemas.py", "docs/contracts", "data", "models")
-
-
 @pytest.mark.parametrize("glob", ["../outside/*.json", "/etc/*.json", "C:/Windows/*.json", "data/../../x/*.json"])
 def test_a_documents_glob_outside_the_repository_fails_the_guard_run_alone(tmp_path: Path, glob: str) -> None:
-    repo = make_tree(tmp_path / "repo", *DOC_INPUTS)
+    repo = document_guard_tree(tmp_path / "repo")
     set_cell(repo, "docs/contracts/catalog.md", "params-record", 5, glob)
     r = guard(repo, "check_documents.py")
     assert r.returncode == 1 and glob in r.stdout and "outside the repository" in r.stdout, r.stdout
