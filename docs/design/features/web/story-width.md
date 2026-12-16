@@ -9,3 +9,9 @@ The selected design changes only this container to flex-direction:column and min
 ## Acceptance
 
 Run the complete web baseline, unchanged SDD and relevant cheap guards; normal build includes codegen currency, types, Vite and materialized routes using the actual published source commit. The existing installed-browser probe measures all34 EN/ES/theme/390/768/wide-font contexts and470 pointer reach checks with installed G10/G5 logic. Root owns the complete1226-state five-size Focus/Story/wide-font gate before release acceptance. Previous820-failure and1226-pass scopes remain exact; a focused pass does not supersede the full gate. Source pin0.26.4 and local packed0.26.5 unpublished runtime are reported separately.
+
+The installed 0.26.7 release is checked separately against the public registry and the full consumer gate.
+
+## Published shell acceptance
+
+On 2026-12-16, source `a50c6cfb98f8ead577bdab279d5f18090fc4d3c9` ran the complete local `npm --prefix frontend run gate` against the installed published 0.26.7 package. The gate passed 1,226 measured states, 257 captures, zero failures and zero skips. The capture manifest SHA256 was `9875e28de8be2fbd9fe5197a06274c581aaced9410ef8abcf212e6ea8d2c5882`. The full report and captures are local gate outputs; they are not shipped as template source. Desktop and mobile captures in both languages and themes were inspected. This evidence covers the template, not any consumer product.
