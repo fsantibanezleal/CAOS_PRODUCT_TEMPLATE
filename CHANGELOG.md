@@ -2,6 +2,12 @@
 
 All notable changes to this template. Versions are X.XX.XXX; VERSION is the single source; every release is tagged.
 
+## [0.15.019] - 2026-12-16
+
+### Changed
+
+- Pin shell 0.26.6 exactly. The shell retains the requested keyboard record when observations share a plotted coordinate. The packed candidate and published package each require the complete template gate (issue #258).
+
 ## [0.15.018] - 2026-12-15
 
 
