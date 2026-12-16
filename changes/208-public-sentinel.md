@@ -1,0 +1,1 @@
+- Remove the empty public directory sentinel so Vite does not copy it into product payloads (issue #208).

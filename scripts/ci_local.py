@@ -12,9 +12,9 @@ from the workflow itself, so the local list can never drift from the CI list.
 - `uses:` steps are skipped (checkout, setup-python, setup-node): the checkout is this tree, and the tools come from
   a private virtual environment (`.venv-ci`, ignored by git) created on the first run. The `pip install` lines of the
   workflow install into it, never into the system Python.
-- The GitHub expressions the steps use are filled in for a local run: the workspace is the repository root, the ref
-  is the current branch, the event is a manual run (so the contract-version check compares with origin/develop). A
-  step that uses any other expression is reported as skipped.
+- The workspace is the repository root, the ref is the current branch, and the repository comes from the GitHub
+  origin URL. Supported step conditions and `GITHUB_ENV` writes are applied locally. Expressions that cannot be
+  filled are reported as skipped. The event is a manual run unless `--fast` is set.
 - Every step runs under `bash -eo pipefail`, as in CI. All steps run and every failure is listed at the end.
 - On Windows the steps run in Git for Windows' Bash, found beside `git.exe`, never WSL's `System32/bash.exe`
   (which PATH can reach first from PowerShell and which cannot read a Windows worktree).
@@ -38,6 +38,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -83,6 +84,79 @@ def merge_base() -> str:
     """The commit this branch left develop at: the `before` of a push onto develop."""
     out = subprocess.run(["git", "merge-base", "HEAD", "origin/develop"], cwd=ROOT, capture_output=True, text=True)
     return out.stdout.strip()
+
+
+def github_repository(remote: str) -> str:
+    """Return the GitHub owner/repository from a supported origin URL, or an empty string."""
+    match = re.fullmatch(
+        r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([a-z0-9_.-]+/[a-z0-9_.-]+?)(?:\.git)?/?",
+        remote.strip(), re.IGNORECASE,
+    )
+    return match[1] if match else ""
+
+
+def origin_repository() -> str:
+    result = subprocess.run(["git", "config", "--get", "remote.origin.url"], cwd=ROOT,
+                            capture_output=True, text=True, check=False)
+    return github_repository(result.stdout) if result.returncode == 0 else ""
+
+
+def evaluate_condition(condition: str, values: Mapping[str, str]) -> bool:
+    """Evaluate the equality, boolean and grouping syntax used by this workflow. Reject unknown syntax."""
+    source = condition.strip().removeprefix("${{").removesuffix("}}").strip()
+    tokens = re.findall(r"'[^']*'|==|!=|&&|\|\||[()]|[A-Za-z_][\w.-]*", source)
+    if "".join(tokens) != re.sub(r"\s+", "", source):
+        raise ValueError(f"unsupported condition: {condition}")
+    position = 0
+
+    def take() -> str:
+        nonlocal position
+        if position >= len(tokens):
+            raise ValueError(f"incomplete condition: {condition}")
+        token = tokens[position]
+        position += 1
+        return token
+
+    def value(token: str) -> str:
+        if token.startswith("'"):
+            return token[1:-1].casefold()
+        if token not in values:
+            raise ValueError(f"unknown condition value: {token}")
+        return values[token].casefold()
+
+    def atom() -> bool:
+        token = take()
+        if token == "(":
+            result = disjunction()
+            if take() != ")":
+                raise ValueError(f"unclosed condition: {condition}")
+            return result
+        operator = take()
+        if operator not in ("==", "!="):
+            raise ValueError(f"unsupported condition operator: {operator}")
+        equal = value(token) == value(take())
+        return equal if operator == "==" else not equal
+
+    def conjunction() -> bool:
+        result = atom()
+        while position < len(tokens) and tokens[position] == "&&":
+            take()
+            right = atom()
+            result = result and right
+        return result
+
+    def disjunction() -> bool:
+        result = conjunction()
+        while position < len(tokens) and tokens[position] == "||":
+            take()
+            right = conjunction()
+            result = result or right
+        return result
+
+    result = disjunction()
+    if position != len(tokens):
+        raise ValueError(f"unexpected condition token: {tokens[position]}")
+    return result
 
 
 def read_outputs(path: Path) -> dict[str, str]:
@@ -150,19 +224,27 @@ def main() -> int:
         print(f"ci_local: no job named {', '.join(missing)} (jobs: {', '.join(names)})")
         return 2
     branch = current_branch()
+    repository = origin_repository()
+    website = os.environ.get("CAOS_TEMPLATE_WEBSITE_DELIVERY", "")
     values = {
         "github.workspace": str(ROOT),
         "github.ref": f"refs/heads/{branch}",
         "github.ref_name": branch,
         "github.event_name": "push" if args.fast else "workflow_dispatch",
         "github.event.before": merge_base() if args.fast else "",
-        "github.event.repository.name": ROOT.name,
+        "github.event.repository.name": repository.rsplit("/", 1)[-1] if repository else ROOT.name,
+        "github.repository": repository,
+        "vars.CAOS_TEMPLATE_WEBSITE_DELIVERY": website,
     }
     plan = steps(workflow, args.job)
     if args.list:
         for job, name, *_ in plan:
             print(f"{job:16} {name}")
         return 0
+
+    if not repository:
+        print("ci_local: origin must be a supported GitHub URL to determine the repository identity")
+        return 2
 
     bash = find_bash()
     if bash is None:
@@ -176,6 +258,7 @@ def main() -> int:
     base_env["GITHUB_REF_NAME"] = branch
     base_env["GITHUB_EVENT_NAME"] = values["github.event_name"]
     base_env["GITHUB_WORKSPACE"] = str(ROOT)
+    base_env["GITHUB_REPOSITORY"] = repository
     outputs_dir = Path(tempfile.mkdtemp(prefix="ci_local-"))
 
     results: list[tuple[str, str, str, float]] = []
@@ -185,11 +268,23 @@ def main() -> int:
         if gate and outputs.get((job, gate[1]), {}).get(gate[2]) != gate[3]:
             results.append((job, name, f"skipped ({gate[1]}.{gate[2]} != {gate[3]})", 0.0))
             continue
+        if condition and not STEP_OUTPUT_IF.match(condition):
+            try:
+                enabled = evaluate_condition(condition, values)
+            except ValueError as error:
+                print(f"ci_local: {error}")
+                results.append((job, name, "FAILED (unsupported condition)", 0.0))
+                continue
+            if not enabled:
+                results.append((job, name, "skipped (condition false)", 0.0))
+                continue
         cmd = fill(command, values)
         env_filled = {k: fill(v, values) for k, v in env.items()}
         if cmd is None or any(v is None for v in env_filled.values()):
             results.append((job, name, "skipped (CI-only expression)", 0.0))
             continue
+        if "CAOS_TEMP_ROOT" in env_filled and os.environ.get("CAOS_TEMP_ROOT"):
+            env_filled["CAOS_TEMP_ROOT"] = os.environ["CAOS_TEMP_ROOT"]
         if args.fast and re.fullmatch(r"cd frontend && npm ci", cmd.strip()) and node_modules_fresh():
             results.append((job, name, "skipped (node_modules current)", 0.0))
             continue
@@ -197,8 +292,15 @@ def main() -> int:
         started = time.monotonic()
         out_file = outputs_dir / f"{n}.out"
         out_file.write_text("", encoding="utf-8")
-        step_env = {**base_env, **env_filled, "GITHUB_OUTPUT": str(out_file)}
+        env_file = outputs_dir / f"{n}.env"
+        env_file.write_text("", encoding="utf-8")
+        step_env = {**base_env, **env_filled, "GITHUB_OUTPUT": str(out_file), "GITHUB_ENV": str(env_file)}
         code = subprocess.run([bash, "-eo", "pipefail", "-c", cmd], cwd=ROOT, env=step_env).returncode
+        if code == 0:
+            for key, value in read_outputs(env_file).items():
+                if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+                    raise ValueError(f"invalid GITHUB_ENV name: {key}")
+                base_env[key] = value
         if step_id:
             outputs[(job, step_id)] = read_outputs(out_file)
         results.append((job, name, "ok" if code == 0 else f"FAILED (exit {code})", time.monotonic() - started))

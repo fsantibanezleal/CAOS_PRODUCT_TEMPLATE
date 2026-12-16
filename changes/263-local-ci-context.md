@@ -1,0 +1,1 @@
+- Run local CI with the GitHub origin identity, evaluate release step conditions, and carry `GITHUB_ENV` values into later steps (issue #263).
