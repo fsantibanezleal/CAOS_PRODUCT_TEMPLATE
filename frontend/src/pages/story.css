@@ -24,3 +24,5 @@
 }
 
 .template-phase-readout { margin: .2rem 0; padding: .4rem .65rem; border-left: 3px solid var(--color-accent); background: var(--color-surface-2); font-variant-numeric: tabular-nums; }
+
+.template-story-annotation-state { position: absolute; top: .5rem; left: .75rem; right: .75rem; color: var(--color-fg-subtle); font-size: .875rem; }

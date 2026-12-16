@@ -1,12 +1,13 @@
-import { BarChart, PlotCard, SceneCallouts, StoryFrame, formatNumber, pick, useLinkedView, useShellLang, type SceneCalloutDef, type StoryStep } from '@fasl-work/caos-app-shell';
+import { BarChart, PlotCard, StoryFrame, formatNumber, pick, useLinkedView, useShellLang, type StoryStep } from '@fasl-work/caos-app-shell';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useMemo, useState } from 'react';
 import { loadCase, loadIndex, useArtifact } from '../api/artifacts';
 import { simulate } from '../engine/sir';
 import { caseAbsent } from '../readiness/readiness';
 import { useReadiness } from '../readiness/useReadiness';
 import { EulerStepView, eulerStepAt, PhasePlaneView, SystemDiagramView } from '../workbench/views';
 import { COVERAGE, type Selection } from '../workbench/model';
+import { StoryStage, type SubjectCallout } from './StorySubjects';
 import './story.css';
 
 /**
@@ -26,28 +27,10 @@ export function storyStageFloor(band: number): number {
   return Math.min(900, Math.max(620, Math.round(band + PHONE_DRAWING_FLOOR)));
 }
 
-/** The story's stage: the callouts in the shell's header placement, and the drawing under the band they measure (shell 0.24.0). */
-function StoryStage({ items, children, onBand }: { items: SceneCalloutDef[]; children: ReactNode; onBand?: (band: number) => void }) {
-  const host = useRef<HTMLDivElement>(null);
-  const [band, setBand] = useState(0);
-  const [height, setHeight] = useState(0);
-  useLayoutEffect(() => {
-    const el = host.current;
-    if (!el) return undefined;
-    const measure = () => setHeight(el.clientHeight);
-    measure();
-    if (typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-  const placed = useMemo(() => items.map((item) => ({ ...item, anchor: anchorInDrawing(item.anchor, band, height) })), [items, band, height]);
-  return <div ref={host} className="template-story-stage"><SceneCallouts items={placed} placement="header" className="template-story-callouts" onLayout={({ bandHeight }) => { setBand(bandHeight); onBand?.(bandHeight); }}/><div className="template-story-drawing" style={band > 0 ? { paddingTop: band } : undefined}>{children}</div></div>;
-}
+type ComparisonMetric = 'attack' | 'peak';
 
-function StoryCompareView({ sel }: { sel: Selection }) {
+function StoryCompareView({ sel, metric, onMetric }: { sel: Selection; metric: ComparisonMetric; onMetric: (metric: ComparisonMetric) => void }) {
   const lang = useShellLang();
-  const [metric, setMetric] = useState<'attack' | 'peak'>('attack');
   const t = (en: string, es: string) => lang === 'es' ? es : en;
   const rows = useMemo(() => COVERAGE.map((variant) => {
     const run = simulate({ ...sel.data.manifest.params, beta: sel.beta, gamma: sel.gamma, vaccinated: variant.share });
@@ -55,8 +38,8 @@ function StoryCompareView({ sel }: { sel: Selection }) {
   }), [metric, sel]);
   return <div className="template-story-compare">
     <div className="template-story-metric" role="group" aria-label={t('Choose comparison measure', 'Elegir medida de comparación')}>
-      <button type="button" aria-pressed={metric === 'attack'} onClick={() => setMetric('attack')}>{t('Attack rate', 'Tasa de ataque')}</button>
-      <button type="button" aria-pressed={metric === 'peak'} onClick={() => setMetric('peak')}>{t('Peak infections', 'Pico de contagios')}</button>
+      <button type="button" aria-pressed={metric === 'attack'} onClick={() => onMetric('attack')}>{t('Attack rate', 'Tasa de ataque')}</button>
+      <button type="button" aria-pressed={metric === 'peak'} onClick={() => onMetric('peak')}>{t('Peak infections', 'Pico de contagios')}</button>
     </div>
     <PlotCard fill title={{ en: metric === 'attack' ? 'Attack rate by immunisation' : 'Peak infections by immunisation', es: metric === 'attack' ? 'Tasa de ataque por inmunización' : 'Pico de contagios por inmunización' }} lane="live" provenance="synthetic">
       <BarChart height="fill" title={{ en: metric === 'attack' ? 'Attack rate by immunisation' : 'Peak infections by immunisation', es: metric === 'attack' ? 'Tasa de ataque por inmunización' : 'Pico de contagios por inmunización' }} axis={{ label: metric === 'attack' ? { en: 'Attack rate', es: 'Tasa de ataque' } : { en: 'Peak infections', es: 'Pico de contagios' }, ...(metric === 'attack' ? { format: { percent: true, decimals: 1 } } : { unit: { en: 'people', es: 'personas' }, format: { decimals: 0 } }) }} data={rows}/>
@@ -78,6 +61,7 @@ export function Story() {
   const navigate = useNavigate();
   // the active step's measured callout band, which sets the phone stage floor (storyStageFloor)
   const [stageBand, setStageBand] = useState(0);
+  const [metric, setMetric] = useState<ComparisonMetric>('attack');
   const sharedCursor = useLinkedView((state) => state.cursor);
   const selectedState = useLinkedView((state) => state.selectedId);
   const selectState = useLinkedView((state) => state.select);
@@ -102,29 +86,35 @@ export function Story() {
   </section>;
 
   const values = readout(sel, lang);
+  const peakIndex = sel.run.I.reduce((best, value, index) => value > sel.run.I[best]! ? index : best, 0);
+  const contextIndex = Math.max(0, Math.min(sel.run.t.length - 1, sharedCursor ?? peakIndex));
   const source = { en: `Live TypeScript run · ${sel.data.manifest.case_id}`, es: `Ejecución TypeScript en vivo · ${sel.data.manifest.case_id}` };
   const methodStep = eulerStepAt(sel, sharedCursor ?? 0);
   const newInfections = -methodStep.derivative.S * methodStep.dt;
-  const definitions: Record<string, SceneCalloutDef[]> = {
+  const definitions: Record<string, SubjectCallout[]> = {
     context: [
-      { id: 'r0', eyebrow: { en: 'BASIC R₀', es: 'R₀ BÁSICO' }, value: values.r0, unit: { en: 'ratio', es: 'razón' }, state: sel.beta > sel.gamma ? 'warning' : 'normal', anchor: { x: .72, y: .42 }, source },
-      { id: 'population', eyebrow: { en: 'POPULATION', es: 'POBLACIÓN' }, value: values.population, unit: { en: 'people', es: 'personas' }, state: 'normal', anchor: { x: .2, y: .54 }, source: { en: 'Case manifest · initial conditions', es: 'Manifiesto del caso · condiciones iniciales' } },
-      { id: 'horizon', eyebrow: { en: 'PEAK DAY', es: 'DÍA DEL PICO' }, value: values.day, unit: { en: 'days', es: 'días' }, state: 'selected', anchor: { x: .52, y: .5 }, source },
+      { id: 'r0', eyebrow: { en: 'BASIC R₀', es: 'R₀ BÁSICO' }, value: values.r0, unit: { en: 'ratio', es: 'razón' }, state: sel.beta > sel.gamma ? 'warning' : 'normal', subject: '[data-story-subject="r0"]', source },
+      { id: 'population', eyebrow: { en: 'POPULATION', es: 'POBLACIÓN' }, value: values.population, unit: { en: 'people', es: 'personas' }, state: 'normal', subject: '[data-story-subject="population"]', source: { en: 'Case manifest · initial conditions', es: 'Manifiesto del caso · condiciones iniciales' } },
+      { id: 'horizon', eyebrow: { en: 'MODEL DAY', es: 'DÍA DEL MODELO' }, value: formatNumber(sel.run.t[contextIndex]!, lang, { decimals: 2 }), unit: { en: 'days', es: 'días' }, state: 'selected', subject: '[data-story-subject="day"]', source },
     ],
     phase: [
-      { id: 'susceptible', eyebrow: { en: 'S AT PEAK', es: 'S EN EL PICO' }, value: formatNumber(sel.run.S[sel.run.t.indexOf(sel.run.tPeak)] ?? 0, lang, { decimals: 0 }), unit: { en: 'people', es: 'personas' }, state: 'normal', anchor: { x: .22, y: .58 }, source },
-      { id: 'infected', eyebrow: { en: 'PEAK INFECTED', es: 'PICO DE CONTAGIADOS' }, value: values.peak, unit: { en: 'people', es: 'personas' }, state: 'warning', anchor: { x: .55, y: .2 }, source },
-      { id: 'threshold', eyebrow: { en: 'GROWTH THRESHOLD', es: 'UMBRAL DE CRECIMIENTO' }, value: formatNumber(sel.gamma / sel.beta * 100, lang, { decimals: 1 }), unit: '% S/N', state: 'selected', anchor: { x: Math.max(.04, Math.min(.96, sel.gamma / sel.beta)), y: .42 }, source: { en: 'Derived from dI/dt = 0: S/N = γ/β', es: 'Derivado de dI/dt = 0: S/N = γ/β' } },
+      { id: 'susceptible', eyebrow: { en: 'S AT PEAK', es: 'S EN EL PICO' }, value: formatNumber(sel.run.S[peakIndex]!, lang, { decimals: 0 }), unit: { en: 'people', es: 'personas' }, state: 'normal', subject: '[data-story-subject="peak"]', source },
+      { id: 'infected', eyebrow: { en: 'PEAK INFECTED', es: 'PICO DE CONTAGIADOS' }, value: values.peak, unit: { en: 'people', es: 'personas' }, state: 'warning', subject: '[data-story-subject="peak"]', source },
+      { id: 'threshold', eyebrow: { en: 'GROWTH THRESHOLD', es: 'UMBRAL DE CRECIMIENTO' }, value: formatNumber(sel.gamma / sel.beta * 100, lang, { decimals: 1 }), unit: '% S/N', state: 'selected', subject: '[data-story-subject="threshold"]', source: { en: 'Derived from dI/dt = 0: S/N = γ/β', es: 'Derivado de dI/dt = 0: S/N = γ/β' } },
     ],
-    decision: [
-      { id: 'attack', eyebrow: { en: 'ATTACK RATE', es: 'TASA DE ATAQUE' }, value: values.attack, unit: '%', state: 'normal', anchor: { x: .24, y: .52 }, source },
-      { id: 'peak', eyebrow: { en: 'PEAK INFECTED', es: 'PICO DE CONTAGIADOS' }, value: values.peak, unit: { en: 'people', es: 'personas' }, state: 'warning', anchor: { x: .53, y: .3 }, source },
-      { id: 'coverage', eyebrow: { en: 'SCENARIOS', es: 'ESCENARIOS' }, value: '3', unit: { en: 'immunisation levels', es: 'niveles de inmunización' }, state: 'selected', anchor: { x: .78, y: .55 }, source: { en: 'Re-run from identical initial case', es: 'Reejecución desde el mismo caso inicial' } },
-    ],
+    decision: COVERAGE.map(variant => {
+      const run = simulate({ ...sel.data.manifest.params, beta: sel.beta, gamma: sel.gamma, vaccinated: variant.share });
+      return { id: variant.id, eyebrow: variant.label,
+        value: formatNumber(metric === 'attack' ? run.attackRate * 100 : run.peakI, lang, { decimals: metric === 'attack' ? 1 : 0 }),
+        unit: metric === 'attack' ? '%' : { en: 'people', es: 'personas' },
+        state: variant.share === sel.coverage ? 'selected' : 'normal',
+        subject: `[data-bar="${variant.id}"] > rect:not([data-bar-hit]), [data-bar="${variant.id}"] > circle`,
+        source: { en: `Live TypeScript · ${metric === 'attack' ? 'attack rate' : 'peak infections'} · ${sel.data.manifest.case_id}`, es: `TypeScript en vivo · ${metric === 'attack' ? 'tasa de ataque' : 'pico de contagios'} · ${sel.data.manifest.case_id}` } };
+    }),
     method: [
-      { id: 'step', eyebrow: { en: 'MODEL STEP', es: 'PASO DEL MODELO' }, value: formatNumber(methodStep.index, lang, { decimals: 0 }), unit: { en: 'Euler updates', es: 'pasos de Euler' }, state: 'selected', anchor: { x: .5, y: .86 }, source: { en: 'Live engine · Δt = 0.25 day', es: 'Motor en vivo · Δt = 0,25 días' } },
-      { id: 'infections', eyebrow: { en: 'NEW INFECTIONS', es: 'NUEVOS CONTAGIOS' }, value: formatNumber(newInfections, lang, { decimals: 2 }), unit: { en: 'people / step', es: 'personas / paso' }, state: 'warning', anchor: { x: .31, y: .37 }, source: { en: 'βSIΔt/N · forward Euler', es: 'βSIΔt/N · Euler explícito' } },
-      { id: 'balance', eyebrow: { en: 'MASS BALANCE', es: 'BALANCE POBLACIONAL' }, value: formatNumber(methodStep.massBalance, lang, { decimals: 6 }), unit: { en: 'people', es: 'personas' }, state: 'normal', anchor: { x: .72, y: .61 }, source: { en: 'S + I + R conserved by the update', es: 'S + I + R conservado por la actualización' } },
+      { id: 'step', eyebrow: { en: 'MODEL STEP', es: 'PASO DEL MODELO' }, value: formatNumber(methodStep.index, lang, { decimals: 0 }), unit: { en: 'Euler updates', es: 'pasos de Euler' }, state: 'selected', subject: '[data-story-subject="step"]', source: { en: 'Live engine · Δt = 0.25 day', es: 'Motor en vivo · Δt = 0,25 días' } },
+      { id: 'infections', eyebrow: { en: 'NEW INFECTIONS', es: 'NUEVOS CONTAGIOS' }, value: formatNumber(newInfections, lang, { decimals: 2 }), unit: { en: 'people', es: 'personas' }, state: 'warning', subject: '[data-story-subject="infections"]', source: { en: 'βSIΔt/N · forward Euler', es: 'βSIΔt/N · Euler explícito' } },
+      { id: 'balance', eyebrow: { en: 'MASS BALANCE', es: 'BALANCE POBLACIONAL' }, value: formatNumber(methodStep.massBalance, lang, { decimals: 6 }), unit: { en: 'people', es: 'personas' }, state: 'normal', subject: '[data-story-subject="balance"]', source: { en: 'S + I + R conserved by the update', es: 'S + I + R conservado por la actualización' } },
     ],
   };
 
@@ -136,7 +126,7 @@ export function Story() {
   ];
   const params = new URLSearchParams({ case: sel.data.manifest.case_id });
   if (safeFrom) params.set('from', safeFrom);
-  const views = [<div className="template-story-card" key="system"><SystemDiagramView sel={sel}/></div>, <div className="template-story-card" key="phase"><PhasePlaneView sel={sel}/></div>, <div className="template-story-card" key="compare"><StoryCompareView sel={sel}/></div>, <div className="template-story-card" key="euler"><EulerStepView sel={sel}/></div>];
+  const views = [<div className="template-story-card" key="system"><SystemDiagramView sel={sel}/></div>, <div className="template-story-card" key="phase"><PhasePlaneView sel={sel}/></div>, <div className="template-story-card" key="compare"><StoryCompareView sel={sel} metric={metric} onMetric={setMetric}/></div>, <div className="template-story-card" key="euler"><EulerStepView sel={sel}/></div>];
   const cursorIndex = Math.max(0, Math.min(sel.run.t.length - 1, sharedCursor ?? sel.run.I.reduce((best, value, index) => value > sel.run.I[best]! ? index : best, 0)));
   const scrubbed = { day: formatNumber(sel.run.t[cursorIndex]!, lang, { decimals: 2 }), susceptible: formatNumber(sel.run.S[cursorIndex]!, lang, { decimals: 0 }), infected: formatNumber(sel.run.I[cursorIndex]!, lang, { decimals: 0 }) };
   const statePicker = <div className="template-story-state-picker" aria-label={t('Select a compartment', 'Seleccionar un compartimento')}>{(['S', 'I', 'R'] as const).map((id) => <button key={id} type="button" data-linked-id={id} data-linked-view="panel" data-linked-selected={(selectedState ?? 'I') === id ? 'true' : 'false'} aria-pressed={(selectedState ?? 'I') === id} onClick={() => selectState(id, 'panel')}>{id} · {id === 'S' ? t('Susceptible', 'Susceptibles') : id === 'I' ? t('Infectious', 'Contagiados') : t('Recovered', 'Recuperados')}</button>)}</div>;

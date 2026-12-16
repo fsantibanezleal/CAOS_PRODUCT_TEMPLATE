@@ -1,0 +1,207 @@
+// EX-022: independent rendered-subject and numerical oracle; no production anchor metadata is consumed.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createRequire } from 'node:module';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { readFile, mkdir, writeFile } from 'node:fs/promises';
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const require = createRequire(join(root, 'frontend/package.json'));
+const { chromium } = require('playwright');
+const { servePages } = require('@fasl-work/caos-app-shell/serve');
+const output = resolve(process.argv[2]);
+const baseline = process.argv.includes('--baseline');
+await mkdir(output, { recursive: true });
+
+// Independently evaluate the documented quarter-day recurrence, not the production simulator.
+function reference(p, coverage = 0) {
+  const immune = (p.N - p.I0) * coverage;
+  let S = p.N - p.I0 - immune, I = p.I0, R = immune;
+  const rows = [{ S, I, R, day: 0 }];
+  for (let k = 1; k <= Math.round(p.days / .25); k++) {
+    const infected = (p.beta / p.N) * S * I * .25, recovered = p.gamma * I * .25;
+    S = Math.max(0, S - infected); I = Math.max(0, I + infected - recovered); R += recovered;
+    rows.push({ S, I, R, day: k * .25 });
+  }
+  const peak = rows.reduce((best, row, i) => row.I > rows[best].I ? i : best, 0);
+  return { rows, peak, attack: (R - immune) / p.N };
+}
+function expected(step, p, run, index, metric, lang) {
+  const people = lang === 'es' ? 'personas' : 'people';
+  const row = run.rows[index], peak = run.rows[run.peak];
+  if (step === 'context') return [
+    { id: 'r0', kind: 'r0', value: p.beta / p.gamma, decimals: 2, unit: lang === 'es' ? 'razón' : 'ratio' },
+    { id: 'population', kind: 'population', value: p.N, decimals: 0, unit: people },
+    { id: 'horizon', kind: 'day', value: row.day, decimals: 2, unit: lang === 'es' ? 'días' : 'days' },
+  ];
+  if (step === 'phase') return [
+    { id: 'susceptible', kind: 'peak', value: peak.S, decimals: 0, unit: people },
+    { id: 'infected', kind: 'peak', value: peak.I, decimals: 0, unit: people },
+    { id: 'threshold', kind: 'threshold', value: p.gamma / p.beta * 100, decimals: 1, unit: '% S/N' },
+  ];
+  if (step === 'decision') return [0, .3, .6].map((coverage, i) => {
+    const scenario = reference(p, coverage);
+    return { id: ['v0', 'v30', 'v60'][i], kind: ['v0', 'v30', 'v60'][i],
+      value: metric === 'attack' ? scenario.attack * 100 : scenario.rows[scenario.peak].I,
+      decimals: metric === 'attack' ? 1 : 0, unit: metric === 'attack' ? '%' : people };
+  });
+  const next = run.rows[Math.min(index + 1, run.rows.length - 1)];
+  return [
+    { id: 'step', kind: 'step', value: index, decimals: 0, unit: lang === 'es' ? 'pasos de Euler' : 'Euler updates' },
+    { id: 'infections', kind: 'infections', value: index === run.rows.length - 1 ? 0 : p.beta * row.S * row.I / p.N * .25, decimals: 2, unit: people },
+    { id: 'balance', kind: 'balance', value: next.S + next.I + next.R - p.N, decimals: 6, unit: people },
+  ];
+}
+async function settle(page) {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await Promise.all(document.getAnimations().filter(a => a.playState === 'running' && a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {})));
+    for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+  });
+}
+async function measure(page, specs, context) {
+  const records = await page.evaluate(({ specs, lang }) => {
+    const allText = selector => [...document.querySelectorAll(selector)];
+    // These mappings are authored from visible semantics/marks, independently of data-story-subject.
+    const subject = kind => {
+      if (kind === 'r0') return allText('[data-system-diagram] text').filter(t => /^R₀ =/.test(t.textContent));
+      if (kind === 'population') return allText('[data-system-diagram] text').filter(t => /^N =/.test(t.textContent));
+      if (kind === 'day') return allText('[data-system-diagram] circle[data-linked-cursor-marker]');
+      if (kind === 'peak') return allText('[data-phase-plane] circle[fill="var(--color-warn)"]');
+      if (kind === 'threshold') return allText('[data-phase-plane] text').filter(t => t.textContent.includes('γ/β ='));
+      if (kind === 'step') return allText('svg[data-euler-step] circle[data-linked-cursor-marker]');
+      if (kind === 'infections') return allText('svg[data-euler-step] text').filter(t => /^S → I/.test(t.textContent));
+      if (kind === 'balance') return allText('svg[data-euler-step] text').filter(t => /^(ΔN|population balance residual|residuo de balance poblacional)/.test(t.textContent));
+      return allText(`[data-bar="${kind}"] > rect:not([data-bar-hit]), [data-bar="${kind}"] > circle`);
+    };
+    const visible = element => {
+      const r = element.getBoundingClientRect();
+      if (!r.width || !r.height) return false;
+      for (let n = element; n; n = n.parentElement) {
+        const css = getComputedStyle(n), box = n.getBoundingClientRect();
+        if (css.display === 'none' || css.visibility === 'hidden' || Number(css.opacity) === 0) return false;
+        if (/(hidden|clip|auto|scroll)/.test(css.overflowX) && (r.left < box.left - 1 || r.right > box.right + 1)) return false;
+        if (/(hidden|clip|auto|scroll)/.test(css.overflowY) && (r.top < box.top - 1 || r.bottom > box.bottom + 1)) return false;
+      }
+      return true;
+    };
+    return specs.map(spec => {
+      const nodes = subject(spec.kind), cards = allText(`[data-caos-callout="${spec.id}"]`), lines = allText(`[data-caos-callout-leader="${spec.id}"]`);
+      if (nodes.length !== 1 || cards.length !== 1 || lines.length !== 1) return { id: spec.id, error: 'missing or duplicate card/visible subject/leader', subjects: nodes.length, cards: cards.length, leaders: lines.length };
+      const target = nodes[0], card = cards[0], line = lines[0], strong = card.querySelector('strong');
+      const box = target.getBoundingClientRect(), point = new DOMPoint(line.x1.baseVal.value, line.y1.baseVal.value).matrixTransform(line.getScreenCTM());
+      const value = [...strong.childNodes].filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.textContent).join('').trim();
+      const unit = strong.querySelector('small')?.textContent.trim();
+      const formatted = new Intl.NumberFormat(lang === 'es' ? 'es-CL' : 'en-US', { minimumFractionDigits: spec.decimals, maximumFractionDigits: spec.decimals }).format(spec.value);
+      return { id: spec.id, value, expectedValue: formatted, unit, expectedUnit: spec.unit,
+        subjectText: target.textContent, subjectVisible: visible(target), cardVisible: visible(strong),
+        source: card.querySelector('.caos-callout-source')?.textContent.trim(),
+        endpoint: { x: point.x, y: point.y }, subject: { x: box.left + box.width / 2, y: box.top + box.height / 2 },
+        distance: Math.hypot(point.x - box.left - box.width / 2, point.y - box.top - box.height / 2) };
+    });
+  }, { specs, lang: context.lang });
+  const problems = records.filter(r => r.error || !r.subjectVisible || !r.cardVisible || !r.source || r.distance > 2 || r.value !== r.expectedValue || r.unit !== r.expectedUnit);
+  if (await page.locator('[data-caos-callout]').count() !== 3) problems.push({ error: 'each admitted step requires exactly three cards' });
+  return { context, records, problems };
+}
+test('adversarial: story callouts identify visible subjects and live quantities', async () => {
+const results = [], controls = [];
+const server = await servePages(join(root, 'frontend/dist'), '/', 0);
+let browser;
+try {
+  browser = await chromium.launch({ headless: true, args: ['--no-proxy-server'] });
+  for (const width of baseline ? [390] : [390, 768, 1280]) for (const lang of baseline ? ['en'] : ['en', 'es']) for (const theme of baseline ? ['light'] : ['light', 'dark']) for (const caseId of baseline ? ['EX02_epidemic'] : ['EX02_epidemic', 'EX01_subcritical', 'CTRL_degenerate']) {
+    const p = JSON.parse(await readFile(join(root, `data/derived/manifests/${caseId}.json`), 'utf8')).params, run = reference(p);
+    const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 1024 } });
+    await page.addInitScript(({ lang, theme }) => { localStorage.setItem('caos.lang', lang); localStorage.setItem('caos.theme', theme); }, { lang, theme });
+    for (const step of ['context', 'phase', 'decision', 'method']) {
+      await page.goto(`${server.url.replace(/\/$/, '')}/story/${step}?case=${caseId}`, { waitUntil: 'domcontentloaded' });
+      await page.locator('[data-caos-callout]').first().waitFor(); await settle(page);
+      let index = step === 'method' ? 0 : run.peak, metric = 'attack';
+      const context = { width, lang, theme, caseId, step, state: 'entry' };
+      const specs = () => expected(step, p, run, index, metric, lang);
+      const initialSpecs = specs();
+      results.push(await measure(page, initialSpecs, context));
+      const plantHere = !baseline && width === 390 && lang === 'en' && theme === 'light' && caseId === 'EX02_epidemic';
+      if (plantHere && step === 'context') {
+        const old = await page.locator('[data-caos-callout-leader="r0"]').evaluate(line => {
+          const previous = [line.getAttribute('x1'), line.getAttribute('y1')];
+          const box = line.ownerSVGElement.viewBox.baseVal;
+          line.setAttribute('x1', String(box.width * .1)); line.setAttribute('y1', String(box.height * .8));
+          return previous;
+        });
+        const misplaced = await measure(page, initialSpecs, context);
+        assert.ok(misplaced.problems.some(p => p.id === 'r0' && p.distance > 2), 'legal in-range wrong anchor must fail the actual endpoint oracle');
+        controls.push({ name: 'legal-wrong-anchor', measurement: misplaced });
+        await page.locator('[data-caos-callout-leader="r0"]').evaluate((line, previous) => { line.setAttribute('x1', previous[0]); line.setAttribute('y1', previous[1]); }, old);
+        await page.evaluate(() => {
+          const r0 = document.querySelector('[data-system-diagram] [data-story-subject="r0"]');
+          const other = [...document.querySelectorAll('[data-system-diagram] text')].find(t => !t.hasAttribute('data-story-subject'));
+          r0.setAttribute('data-test-original-subject', 'r0'); r0.removeAttribute('data-story-subject'); other.setAttribute('data-story-subject', 'r0'); other.setAttribute('data-test-planted-subject', '');
+        });
+        await settle(page);
+        const wrong = await measure(page, initialSpecs, context);
+        assert.ok(wrong.problems.some(p => p.id === 'r0'), 'legal visible wrong subject must fail the independently authored mapping');
+        controls.push({ name: 'visible-wrong-subject', measurement: wrong });
+        await page.evaluate(() => {
+          document.querySelector('[data-test-planted-subject]').removeAttribute('data-story-subject');
+          document.querySelector('[data-test-original-subject]').setAttribute('data-story-subject', 'r0');
+        }); await settle(page);
+        for (const fault of ['missing', 'hidden', 'duplicate']) {
+          await page.evaluate(fault => {
+            const subject = document.querySelector('[data-system-diagram] [data-story-subject="r0"]');
+            if (fault === 'missing') subject.removeAttribute('data-story-subject');
+            if (fault === 'hidden') subject.style.visibility = 'hidden';
+            if (fault === 'duplicate') { const clone = subject.cloneNode(true); clone.setAttribute('data-test-duplicate', ''); subject.parentElement.append(clone); }
+          }, fault); await settle(page);
+          const refusal = await measure(page, initialSpecs, context);
+          assert.ok(refusal.problems.length > 0, `${fault} subjects must fail, including when no cards render`);
+          assert.equal(await page.locator('[data-story-annotations]').getAttribute('data-story-annotations'), 'unavailable');
+          controls.push({ name: `${fault}-subject-refusal`, measurement: refusal });
+          await page.evaluate(fault => {
+            const original = document.querySelector('[data-test-original-subject]');
+            original.setAttribute('data-story-subject', 'r0'); original.style.removeProperty('visibility');
+            if (fault === 'duplicate') document.querySelector('[data-test-duplicate]').remove();
+          }, fault); await settle(page);
+        }
+        results.push(await measure(page, initialSpecs, { ...context, state: 'restored-after-controls' }));
+      }
+      if (!baseline) {
+        if (step === 'context' || step === 'method') {
+          const slider = page.locator('input[type="range"]');
+          await slider.press('Home'); await slider.press('ArrowRight'); index = 1; await settle(page);
+          results.push(await measure(page, specs(), { ...context, state: 'cursor1' }));
+          await slider.press('End'); index = run.rows.length - 1; await settle(page);
+          results.push(await measure(page, specs(), { ...context, state: 'terminal' }));
+        } else if (step === 'decision') {
+          await page.getByRole('button', { name: lang === 'es' ? 'Pico de contagios' : 'Peak infections', exact: true }).click(); metric = 'peak'; await settle(page);
+          results.push(await measure(page, specs(), { ...context, state: 'peak-metric' }));
+        }
+        if (width === 390 && lang === 'es' && theme === 'dark' && caseId === 'EX02_epidemic') {
+          await page.addStyleTag({ content: ':root, :root[data-theme] { --font-sans: Verdana, "DejaVu Sans", sans-serif !important; }' }); await settle(page);
+          results.push(await measure(page, specs(), { ...context, state: 'wider-font' }));
+        }
+      }
+      if (plantHere && (step === 'method' || step === 'decision')) {
+        const id = step === 'method' ? 'step' : 'v0';
+        const strong = page.locator(`[data-caos-callout="${id}"] strong`);
+        const previous = await strong.evaluate((node, stale) => {
+          const text = [...node.childNodes].find(n => n.nodeType === Node.TEXT_NODE);
+          const original = text.textContent; text.textContent = `${stale} `; return original;
+        }, new Intl.NumberFormat('en-US', { minimumFractionDigits: initialSpecs[0].decimals, maximumFractionDigits: initialSpecs[0].decimals }).format(initialSpecs[0].value));
+        const stale = await measure(page, specs(), context);
+        assert.ok(stale.problems.some(p => p.id === id && p.value !== p.expectedValue), 'stale displayed cursor/metric must fail');
+        controls.push({ name: step === 'method' ? 'stale-cursor' : 'stale-metric', measurement: stale });
+        await strong.evaluate((node, original) => { [...node.childNodes].find(n => n.nodeType === Node.TEXT_NODE).textContent = original; }, previous);
+      }
+      await page.screenshot({ path: join(output, `${width}-${lang}-${theme}-${caseId}-${step}.png`), fullPage: true });
+    }
+    await page.close();
+  }
+  await writeFile(join(output, 'measurements.json'), JSON.stringify({ results, controls }, null, 2));
+  if (!baseline) assert.equal(controls.length, 7, 'all seven semantic fault controls executed');
+  const failed = results.filter(r => r.problems.length);
+  assert.deepEqual(failed, [], `Scientific subjects: ${JSON.stringify(failed.slice(0, 3))}`);
+  console.log(`Story subjects: ${results.length} actual rendered states passed`);
+} finally { await browser?.close(); await server.close(); }
+});
