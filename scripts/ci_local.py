@@ -283,6 +283,8 @@ def main() -> int:
         if cmd is None or any(v is None for v in env_filled.values()):
             results.append((job, name, "skipped (CI-only expression)", 0.0))
             continue
+        if "CAOS_TEMP_ROOT" in env_filled and os.environ.get("CAOS_TEMP_ROOT"):
+            env_filled["CAOS_TEMP_ROOT"] = os.environ["CAOS_TEMP_ROOT"]
         if args.fast and re.fullmatch(r"cd frontend && npm ci", cmd.strip()) and node_modules_fresh():
             results.append((job, name, "skipped (node_modules current)", 0.0))
             continue
